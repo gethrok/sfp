@@ -1,6 +1,58 @@
 import ProjectConfig from '../src/core/project/ProjectConfig';
 import { jest, expect } from '@jest/globals';
 import ProjectValidation from '../src/ProjectValidation';
+import SFPLogger, { LoggerLevel } from '@flxbl-io/sfp-logger';
+
+describe('calculateTransitiveDependencies in a package directory', () => {
+    afterEach(() => {
+        jest.restoreAllMocks();
+    });
+
+    it('accepts both boolean values without a schema warning', () => {
+        jest.spyOn(ProjectConfig, 'getSFDXProjectConfig').mockReturnValue({
+            packageDirectories: [
+                {
+                    path: 'packages/core',
+                    package: 'core',
+                    versionNumber: '1.0.0.NEXT',
+                    calculateTransitiveDependencies: true,
+                },
+                {
+                    path: 'packages/app',
+                    package: 'app',
+                    versionNumber: '1.0.0.NEXT',
+                    calculateTransitiveDependencies: false,
+                },
+            ],
+        });
+        const log = jest.spyOn(SFPLogger, 'log').mockImplementation(() => undefined);
+
+        new ProjectValidation().validateSFDXProjectJSON();
+
+        expect(log).not.toHaveBeenCalled();
+    });
+
+    it('warns when the value is a string', () => {
+        jest.spyOn(ProjectConfig, 'getSFDXProjectConfig').mockReturnValue({
+            packageDirectories: [
+                {
+                    path: 'packages/core',
+                    package: 'core',
+                    versionNumber: '1.0.0.NEXT',
+                    calculateTransitiveDependencies: 'true',
+                },
+            ],
+        });
+        const log = jest.spyOn(SFPLogger, 'log').mockImplementation(() => undefined);
+
+        new ProjectValidation().validateSFDXProjectJSON();
+
+        expect(log).toHaveBeenCalledWith(
+            expect.stringContaining('/packageDirectories/0/calculateTransitiveDependencies: must be boolean'),
+            LoggerLevel.WARN
+        );
+    });
+});
 
 describe('Given a sfdx-project.json, it should be validated against the scehma', () => {
     it('should not throw an error for a valid sfdx-project.json without any sfp decorators', () => {

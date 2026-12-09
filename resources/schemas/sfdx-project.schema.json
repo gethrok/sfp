@@ -91,6 +91,9 @@
                     "apexTestAccess": {
                         "$ref": "#/definitions/packageDirectory.apexTestAccess"
                     },
+                    "calculateTransitiveDependencies": {
+                        "$ref": "#/definitions/packageDirectory.calculateTransitiveDependencies"
+                    },
                     "default": {
                         "$ref": "#/definitions/packageDirectory.default"
                     },
@@ -837,6 +840,12 @@
             "title": "Ancestor Version",
             "type": "string",
             "description": "The ancestor that’s the immediate parent of the version that you’re creating. The ancestor version uses the format major.minor.patch.build."
+        },
+        "packageDirectory.calculateTransitiveDependencies": {
+            "title": "Calculate Transitive Dependencies",
+            "type": "boolean",
+            "default": false,
+            "description": "Set to true to list only direct package dependencies and have Salesforce calculate indirect dependencies."
         },
         "packageDirectory.releaseNotesUrl": {
             "type": "string",
