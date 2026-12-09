@@ -112,6 +112,10 @@ export enum PackageType {
     Diff = "diff"
 }
 
+export function isAliasMergeMode(aliasfy?: boolean | { mergeMode: boolean }): boolean {
+    return typeof aliasfy === 'object' && aliasfy?.mergeMode === true;
+}
+
 export interface DiffPackageMetadata {
 
 

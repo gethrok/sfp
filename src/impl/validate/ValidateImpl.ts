@@ -611,10 +611,12 @@ export default class ValidateImpl implements PostDeployHook, PreDeployHook {
         if (isPackageImpacted) {
             if (sfpPackage.packageType && sfpPackage.packageType != PackageType.Data) {
                 if (packageInstallationResult.result === PackageInstallationStatus.Succeeded) {
-                    //Get Changed Components
+                    const validationPackage = packageInstallationResult.deploymentApex
+                        ? Object.assign(new SfpPackage(), sfpPackage, packageInstallationResult.deploymentApex)
+                        : sfpPackage;
                     const apextestValidator = new ApexTestValidator(
                         targetUsername,
-                        sfpPackage,
+                        validationPackage,
                         this.props,
                         this.logger
                     );

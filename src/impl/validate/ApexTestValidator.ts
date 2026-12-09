@@ -2,7 +2,7 @@ import SFPLogger, { COLOR_HEADER, Logger } from "@flxbl-io/sfp-logger";
 import { CoverageOptions } from "../../core/apex/coverage/IndividualClassCoverage";
 import { TestOptions, RunAllTestsInPackageOptions, RunSpecifiedTestsOption } from "../../core/apextest/TestOptions";
 import TriggerApexTests from "../../core/apextest/TriggerApexTests";
-import SfpPackage, { PackageType } from "../../core/package/SfpPackage";
+import SfpPackage, { isAliasMergeMode, PackageType } from "../../core/package/SfpPackage";
 import { LoggerLevel } from "@salesforce/core";
 import { ValidationMode } from "./ValidateImpl";
 
@@ -33,6 +33,9 @@ export class ApexTestValidator {
       return { id: null, result: true, message: "No Tests To Run" };
 
     if (!this.sfpPackage.isApexFound)
+      return { id: null, result: true, message: "No Tests To Run" };
+
+    if (isAliasMergeMode(this.sfpPackage.packageDescriptor.aliasfy) && !this.sfpPackage.apexTestClassses?.length)
       return { id: null, result: true, message: "No Tests To Run" };
 
     if (this.sfpPackage.packageDescriptor.isOptimizedDeployment == false)

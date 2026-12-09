@@ -8,7 +8,7 @@ import SFPLogger, { Logger, LoggerLevel } from '@flxbl-io/sfp-logger';
 import * as fs from 'fs-extra';
 import path from 'path';
 import { Artifact } from '../artifacts/ArtifactFetcher';
-import SfpPackage, { DiffPackageMetadata, PackageType, SfpPackageParams } from './SfpPackage';
+import SfpPackage, { DiffPackageMetadata, isAliasMergeMode, PackageType, SfpPackageParams } from './SfpPackage';
 import PropertyFetcher from './propertyFetchers/PropertyFetcher';
 import AssignPermissionSetFetcher from './propertyFetchers/AssignPermissionSetFetcher';
 import DestructiveManifestPathFetcher from './propertyFetchers/DestructiveManifestPathFetcher';
@@ -122,13 +122,17 @@ export default class SfpPackageBuilder {
 
             //Load component Set
             let componentSet = ComponentSet.fromSource(
-                path.resolve(sfpPackage.workingDirectory, sfpPackage.projectDirectory, sfpPackage.packageDirectory)
+                isAliasMergeMode(sfpPackage.packageDescriptor.aliasfy)
+                    ? path.resolve(sfpPackage.resolvedPackageDirectory)
+                    : path.resolve(sfpPackage.workingDirectory, sfpPackage.projectDirectory, sfpPackage.packageDirectory)
             );
 
             //Run through all analyzers
             let analyzers = AnalyzerRegistry.getAnalyzers();
             for (const analyzer of analyzers) {
-                if (analyzer.isEnabled(sfpPackage, logger)) sfpPackage = await analyzer.analyze(sfpPackage,componentSet, logger);
+                if (await analyzer.isEnabled(sfpPackage, logger)) {
+                    sfpPackage = await analyzer.analyze(sfpPackage, componentSet, logger, sfpPackage.resolvedPackageDirectory);
+                }
             }
         }
 

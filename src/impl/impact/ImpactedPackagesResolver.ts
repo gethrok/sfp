@@ -1,7 +1,7 @@
 import PackageDiffImpl, { PackageDiffOptions } from '../../core/package/diff/PackageDiffImpl';
 import { Stage } from '../Stage';
 import ProjectConfig from '../../core/project/ProjectConfig';
-import { PackageType } from '../../core/package/SfpPackage';
+import isPackageEligibleForPrepare from '../../core/package/isPackageEligibleForPrepare';
 import * as fs from 'fs-extra';
 import { Logger } from '@flxbl-io/sfp-logger';
 import BuildCollections from '../parallelBuilder/BuildCollections';
@@ -86,6 +86,13 @@ export default class ImpactedPackageResolver {
                 //Add Bundles
                 if (buildCollections.isPackageInACollection(pkg)) {
                     buildCollections.listPackagesInCollection(pkg).forEach((packageInCollection) => {
+                        if (
+                            this.props.currentStage === Stage.PREPARE &&
+                            !isPackageEligibleForPrepare(
+                                ProjectConfig.getPackageDescriptorFromConfig(packageInCollection, projectConfig),
+                                projectDirectory
+                            )
+                        ) return;
                         if (!packagesToBeBuilt.has(packageInCollection)) {
                             packagesToBeBuilt.set(packageInCollection, {
                                 reason: 'Part of a build collection',
@@ -126,10 +133,9 @@ export default class ImpactedPackageResolver {
             });
         }
 
-        //       Ignore aliasfied packages on  stages fix #1289
-        packageDescriptors = packageDescriptors.filter((pkg) => {
-            return !(this.props.currentStage === 'prepare' && pkg.aliasfy && pkg.type !== PackageType.Data);
-        });
+        if (this.props.currentStage === Stage.PREPARE) {
+            packageDescriptors = packageDescriptors.filter((pkg) => isPackageEligibleForPrepare(pkg, projectDirectory));
+        }
 
         for (const pkg of packageDescriptors) {
             if (pkg.package && pkg.versionNumber) sfdxpackages.push(pkg['package']);

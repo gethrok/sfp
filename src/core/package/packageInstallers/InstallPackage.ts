@@ -1,5 +1,5 @@
 import SFPLogger, { COLOR_KEY_MESSAGE, Logger, LoggerLevel } from '@flxbl-io/sfp-logger';
-import { PackageInstallationResult, PackageInstallationStatus } from './PackageInstallationResult';
+import { DeploymentApex, PackageInstallationResult, PackageInstallationStatus } from './PackageInstallationResult';
 import ProjectConfig from '../../project/ProjectConfig';
 import SFPStatsSender from '../../stats/SFPStatsSender';
 import AssignPermissionSets from '../../permsets/AssignPermissionSets';
@@ -11,7 +11,7 @@ import OrgDetailsFetcher, { OrgDetails } from '../../org/OrgDetailsFetcher';
 import path = require('path');
 import PermissionSetGroupUpdateAwaiter from '../../permsets/PermissionSetGroupUpdateAwaiter';
 import SfpOrg from '../../org/SFPOrg';
-import SfpPackage, { PackageType } from '../SfpPackage';
+import SfpPackage, { isAliasMergeMode, PackageType } from '../SfpPackage';
 import DeploymentExecutor, { DeploySourceResult, DeploymentType } from '../../deployers/DeploymentExecutor';
 import DeploySourceToOrgImpl, { DeploymentOptions } from '../../deployers/DeploySourceToOrgImpl';
 import getFormattedTime from '../../utils/GetFormattedTime';
@@ -22,6 +22,7 @@ import PackageComponentPrinter from '../../display/PackageComponentPrinter';
 import DeployErrorDisplayer from '../../display/DeployErrorDisplayer';
 import { PreDeployersRegistry } from '../deploymentCustomizers/PreDeployersRegistry';
 import { AnalyzerRegistry } from '../analyser/AnalyzerRegistry';
+import ApexTypeFetcher from '../../apex/parser/ApexTypeFetcher';
 
 export class SfpPackageInstallationOptions {
     installationkey?: string;
@@ -47,6 +48,7 @@ export abstract class InstallPackage {
     protected packageDirectory;
 
     private _isArtifactToBeCommittedInOrg: boolean = true;
+    private deploymentApex?: DeploymentApex;
 
     public constructor(
         protected sfpPackage: SfpPackage,
@@ -58,6 +60,7 @@ export abstract class InstallPackage {
     public async exec(): Promise<PackageInstallationResult> {
         let startTime = Date.now();
         let elapsedTime: number;
+        this.deploymentApex = undefined;
         try {
             this.packageDescriptor = ProjectConfig.getSFDXPackageDescriptor(
                 this.sfpPackage.sourceDir,
@@ -72,8 +75,9 @@ export abstract class InstallPackage {
                     await this.assignPermsetsPreDeployment();
                     await this.executePreDeploymentScripts();
                     await this.setPackageDirectoryForPackage();
-                    await this.executePreDeployers();
                     await this.checkPackageDirectoryExists();
+                    this.applyForceIgnore();
+                    await this.executePreDeployers();
                     await this.install();
                     await this.assignPermsetsPostDeployment();
                     await this.executePostDeployers();
@@ -83,7 +87,7 @@ export abstract class InstallPackage {
                     elapsedTime = Date.now() - startTime;
                     this.sendMetricsWhenSuccessfullyInstalled(elapsedTime);
                 }
-                return { result: PackageInstallationStatus.Succeeded, elapsedTime: elapsedTime };
+                return { result: PackageInstallationStatus.Succeeded, elapsedTime, deploymentApex: this.deploymentApex };
             } else {
                 SFPLogger.log('Skipping Package Installation', LoggerLevel.INFO, this.logger);
                 return { result: PackageInstallationStatus.Skipped };
@@ -128,28 +132,24 @@ export abstract class InstallPackage {
     protected async setPackageDirectoryForPackage() {
         if (this.packageDescriptor.aliasfy) {
             const searchDirectory = path.join(this.sfpPackage.sourceDir, this.packageDescriptor.path);
-            const files = FileSystem.readdirRecursive(searchDirectory, true);
-
-            let aliasDir: string;
-
-            let alias = await this.sfpOrg.getAlias();
-            aliasDir = files.find(
+            const mergeAliases = isAliasMergeMode(this.packageDescriptor.aliasfy);
+            const files = mergeAliases
+                ? fs.readdirSync(searchDirectory)
+                : FileSystem.readdirRecursive(searchDirectory, true);
+            const alias = await this.sfpOrg.getAlias();
+            let aliasDir = files.find(
                 (file) => path.basename(file) === alias && fs.lstatSync(path.join(searchDirectory, file)).isDirectory()
             );
 
-            SFPLogger.log(`Using alias directory ${aliasDir ? aliasDir : 'default'}`, LoggerLevel.INFO, this.logger);
-
-            if (!aliasDir) {
-                const orgDetails = await new OrgDetailsFetcher(this.sfpOrg.getUsername()).getOrgDetails();
-
-                if (orgDetails.isSandbox) {
-                    // If the target org is a sandbox, find a 'default' directory to use as package directory
-                    aliasDir = files.find(
-                        (file) =>
-                            path.basename(file) === 'default' &&
-                            fs.lstatSync(path.join(searchDirectory, file)).isDirectory()
-                    );
-                }
+            if (
+                !aliasDir &&
+                (mergeAliases || (await new OrgDetailsFetcher(this.sfpOrg.getUsername()).getOrgDetails()).isSandbox)
+            ) {
+                aliasDir = files.find(
+                    (file) =>
+                        path.basename(file) === 'default' &&
+                        fs.lstatSync(path.join(searchDirectory, file)).isDirectory()
+                );
             }
 
             if (!aliasDir) {
@@ -158,6 +158,7 @@ export abstract class InstallPackage {
                 );
             }
 
+            SFPLogger.log(`Using alias directory ${aliasDir}`, LoggerLevel.INFO, this.logger);
             this.packageDirectory = path.join(this.packageDescriptor.path, aliasDir);
         }
          else {
@@ -271,6 +272,8 @@ export abstract class InstallPackage {
 
     abstract install();
 
+    protected applyForceIgnore(): void {}
+
     private async assignPermsetsPostDeployment() {
         try {
             if (this.sfpPackage.assignPermSetsPostDeployment) {
@@ -309,10 +312,7 @@ export abstract class InstallPackage {
     private async executePostDeployers() {
         SFPLogger.log(`Executing Post Deployers`, LoggerLevel.INFO, this.logger);
 
-        //Gather componentSet
-        let componentSet = ComponentSet.fromSource(
-            path.join(this.sfpPackage.projectDirectory, this.sfpPackage.packageDirectory)
-        );
+        const componentSet = ComponentSet.fromSource(this.getDeploymentComponentDirectory());
 
         for (const postDeployer of PostDeployersRegistry.getPostDeployers()) {
             try {
@@ -356,17 +356,19 @@ export abstract class InstallPackage {
     private async executePreDeployers() {
         SFPLogger.log(`Executing Pre Deployers`, LoggerLevel.INFO, this.logger);
 
-        //Gather componentSet
-        let componentSet = ComponentSet.fromSource(
-            path.join(this.sfpPackage.projectDirectory, this.sfpPackage.packageDirectory)
-        );
+        const directory = this.getDeploymentComponentDirectory();
+        const componentSet = ComponentSet.fromSource(directory);
+        if (isAliasMergeMode(this.packageDescriptor.aliasfy)) {
+            this.sfpPackage = Object.assign(new SfpPackage(), this.sfpPackage);
+            this.deploymentApex = this.getDeploymentApex(directory, componentSet);
+        }
 
         let analyzers = AnalyzerRegistry.getAnalyzers();
         for (const analyzer of analyzers) {
             if(await analyzer.isEnabled(this.sfpPackage, this.logger)) 
             {
               SFPLogger.log(`Executing ${COLOR_KEY_MESSAGE(analyzer.getName())}`, LoggerLevel.INFO, this.logger);
-              this.sfpPackage = await analyzer.analyze(this.sfpPackage,componentSet, this.logger);
+              this.sfpPackage = await analyzer.analyze(this.sfpPackage, componentSet, this.logger, directory);
             }
             else
             {
@@ -413,6 +415,27 @@ export abstract class InstallPackage {
         }
     }
 
+    private getDeploymentComponentDirectory(): string {
+        return isAliasMergeMode(this.packageDescriptor.aliasfy)
+            ? path.join(this.sfpPackage.sourceDir, this.packageDirectory)
+            : path.join(this.sfpPackage.projectDirectory, this.sfpPackage.packageDirectory);
+    }
+
+    private getDeploymentApex(directory: string, componentSet: ComponentSet): DeploymentApex {
+        const components = componentSet.getSourceComponents().toArray();
+        const apexClasses = components.filter((component) => component.type.name === 'ApexClass');
+        const triggers = components.filter((component) => component.type.name === 'ApexTrigger')
+            .map((component) => component.fullName);
+        const apexFetcher = new ApexTypeFetcher(directory);
+        apexFetcher.getClassesClassifiedByType(apexClasses.map((component) => component.content).filter(Boolean));
+        return {
+            isApexFound: apexClasses.length > 0 || triggers.length > 0,
+            apexTestClassses: [...new Set(apexFetcher.getTestClasses())],
+            apexClassWithOutTestClasses: [...new Set(apexFetcher.getClassesOnlyExcludingTestsAndInterfaces())],
+            triggers: [...new Set(triggers)],
+        };
+    }
+
     protected async generateDeploymentOptions(
         waitTime: string,
         optimizeDeployment: boolean,
@@ -445,24 +468,26 @@ export abstract class InstallPackage {
         }
 
 
-       if (this.options.deploymentType == DeploymentType.MDAPI_DEPLOY && this.sfpPackage.isApexFound && this.options.isInstallingForValidation == false) {
+        const { isApexFound, apexTestClassses } = this.deploymentApex ?? this.sfpPackage;
+
+       if (this.options.deploymentType == DeploymentType.MDAPI_DEPLOY && isApexFound && this.options.isInstallingForValidation == false) {
             if (orgDetails.isSandbox) {
                 //enforce during selective deployment
                 if (skipTest) {
                     deploymentOptions.testLevel = TestLevel.RunNoTests;
-                } else if (this.sfpPackage.apexTestClassses.length > 0 && optimizeDeployment) {
+                } else if (apexTestClassses.length > 0 && optimizeDeployment) {
                     deploymentOptions.testLevel = TestLevel.RunSpecifiedTests;
                     deploymentOptions.specifiedTests = this.getAStringOfSpecificTestClasses(
-                        this.sfpPackage.apexTestClassses
+                        apexTestClassses
                     );
                 } else {
                     deploymentOptions.testLevel = TestLevel.RunLocalTests;
                 }
             } else {
-                if (this.sfpPackage.apexTestClassses.length > 0 && optimizeDeployment) {
+                if (apexTestClassses.length > 0 && optimizeDeployment) {
                     deploymentOptions.testLevel = TestLevel.RunSpecifiedTests;
                     deploymentOptions.specifiedTests = this.getAStringOfSpecificTestClasses(
-                        this.sfpPackage.apexTestClassses
+                        apexTestClassses
                     );
                 } else {
                     deploymentOptions.testLevel = TestLevel.RunLocalTests;
@@ -471,7 +496,7 @@ export abstract class InstallPackage {
         }
         // #Issue 1417
         // Handle the use-cases of a not optimized source package validating
-        else if (this.sfpPackage.packageType == PackageType.Source && this.sfpPackage.isApexFound && this.options.isInstallingForValidation && !optimizeDeployment ) {
+        else if (this.sfpPackage.packageType == PackageType.Source && isApexFound && this.options.isInstallingForValidation && !optimizeDeployment ) {
             if (skipTest) {
                 deploymentOptions.testLevel = TestLevel.RunNoTests;
             } else {

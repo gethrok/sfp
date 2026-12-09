@@ -5,7 +5,7 @@ import SfpPackage from "../SfpPackage";
 export interface PackageAnalyzer
 {
   getName();
-  analyze(sfpPackage: SfpPackage,componentSet:ComponentSet,logger:Logger): Promise<SfpPackage>
+  analyze(sfpPackage: SfpPackage,componentSet:ComponentSet,logger:Logger,packageDirectory?: string): Promise<SfpPackage>
   isEnabled(sfpPackage: SfpPackage,logger:Logger): Promise<boolean> 
 
   

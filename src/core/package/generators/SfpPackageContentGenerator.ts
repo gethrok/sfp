@@ -3,7 +3,7 @@ import * as rimraf from 'rimraf';
 import SFPLogger, { Logger, LoggerLevel } from '@flxbl-io/sfp-logger';
 import { mkdirpSync } from 'fs-extra';
 import * as fs from 'fs-extra';
-import PackageComponentDiff from '../diff/PackageComponentDiff';
+import { isAliasMergeMode, PackageType } from '../SfpPackage';
 let path = require('path');
 
 export default class SfpPackageContentGenerator {
@@ -33,6 +33,12 @@ export default class SfpPackageContentGenerator {
         }
 
         if (packageDirectory == null) packageDirectory = '';
+
+        const packageDescriptor = ProjectConfig.getPackageDescriptorFromConfig(sfdx_package, projectConfig);
+        const mergeAliases = isAliasMergeMode(packageDescriptor.aliasfy);
+        if (mergeAliases && ProjectConfig.getPackageType(projectConfig, sfdx_package) !== PackageType.Source) {
+            throw new Error(`Alias merge mode is only supported for source packages ('${sfdx_package}').`);
+        }
 
         mkdirpSync(artifactDirectory);
 
@@ -78,7 +84,23 @@ export default class SfpPackageContentGenerator {
             versionNumber
         );
 
-        fs.copySync(path.join(rootDirectory, packageDirectory), path.join(artifactDirectory, packageDirectory));
+        const artifactPackageDirectory = path.join(artifactDirectory, packageDirectory);
+        fs.copySync(path.join(rootDirectory, packageDirectory), artifactPackageDirectory);
+
+        if (mergeAliases) {
+            const folders = fs.readdirSync(artifactPackageDirectory, { withFileTypes: true })
+                .filter((entry) => entry.isDirectory());
+            if (folders.some((folder) => folder.name === 'default')) {
+                const defaultDirectory = path.join(artifactPackageDirectory, 'default');
+                for (const folder of folders) {
+                    if (folder.name !== 'default') {
+                        fs.copySync(defaultDirectory, path.join(artifactPackageDirectory, folder.name), {
+                            overwrite: false,
+                        });
+                    }
+                }
+            }
+        }
 
         return artifactDirectory;
     }

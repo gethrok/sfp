@@ -12,6 +12,7 @@ export default class PicklistAnalyzer implements PackageAnalyzer {
      
      
     public async analyze(sfpPackage: SfpPackage, componentSet:ComponentSet, logger:Logger): Promise<SfpPackage> {
+        sfpPackage.isPickListsFound = false;
         try {
             let sourceComponents = componentSet.getSourceComponents().toArray();
             let components = [];

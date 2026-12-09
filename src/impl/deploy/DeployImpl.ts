@@ -11,7 +11,8 @@ import {
     PackageInstallationStatus,
 } from '../../core/package/packageInstallers/PackageInstallationResult';
 import SFPOrg from '../../core/org/SFPOrg';
-import SfpPackage, { PackageType } from '../../core/package/SfpPackage';
+import SfpPackage, { isAliasMergeMode, PackageType } from '../../core/package/SfpPackage';
+import isPackageEligibleForPrepare from '../../core/package/isPackageEligibleForPrepare';
 import SfpPackageInquirer from '../../core/package/SfpPackageInquirer';
 import { PostDeployHook } from './PostDeployHook';
 import { PreDeployHook } from './PreDeployHook';
@@ -867,6 +868,22 @@ export default class DeployImpl {
         for (const pkg of packages) {
             if (packagesToPackageInfo[pkg.package])
                 packagesToDeploy.push(packagesToPackageInfo[pkg.package].sfpPackage);
+        }
+
+        if (this.props.currentStage === Stage.PREPARE) {
+            packagesToDeploy = packagesToDeploy.filter((pkg) => {
+                if (
+                    !isAliasMergeMode(pkg.packageDescriptor.aliasfy) ||
+                    isPackageEligibleForPrepare(pkg.packageDescriptor, pkg.sourceDir)
+                ) return true;
+
+                SFPLogger.log(
+                    `Skipping ${pkg.packageName} during pool preparation because its artifact has no default folder`,
+                    LoggerLevel.INFO,
+                    this.props.logger
+                );
+                return false;
+            });
         }
 
         // Filter out packages that are to be skipped on the target org

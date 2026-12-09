@@ -31,15 +31,15 @@ export default class ApexTypeFetcher {
 
     constructor(private searchDir: string) {}
 
-    public getClassesClassifiedByType(): ApexSortedByType {
-        let clsFiles: string[];
-        if (fs.existsSync(this.searchDir)) {
+    public getClassesClassifiedByType(clsFiles?: string[]): ApexSortedByType {
+        if (clsFiles === undefined) {
+            if (!fs.existsSync(this.searchDir)) {
+                throw new Error(`Search directory does not exist`);
+            }
             clsFiles = globSync(`**/*.cls`, {
                 cwd: this.searchDir,
                 absolute: true,
             });
-        } else {
-            throw new Error(`Search directory does not exist`);
         }
 
         for (let clsFile of clsFiles) {

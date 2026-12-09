@@ -4,6 +4,8 @@ import isValidSfdxAuthUrl from '../../core/scratchorg/pool/prequisitecheck/IsVal
 import SFPLogger, { COLOR_KEY_MESSAGE, COLOR_WARNING, ConsoleLogger, Logger, LoggerLevel } from '@flxbl-io/sfp-logger';
 import ArtifactGenerator from '../../core/artifacts/generators/ArtifactGenerator';
 import ProjectConfig from '../../core/project/ProjectConfig';
+import isPackageEligibleForPrepare, { getPrepareDependencyProjectConfig } from '../../core/package/isPackageEligibleForPrepare';
+import { isAliasMergeMode } from '../../core/package/SfpPackage';
 import { Result } from 'neverthrow';
 import FetchAnArtifact from '../artifacts/FetchAnArtifact';
 import FetchArtifactSelector from '../artifacts/FetchArtifactSelector';
@@ -73,24 +75,13 @@ export default class PrepareImpl {
             projectConfig = ProjectConfig.cleanupPackagesFromProjectDirectory(null, restrictedPackages);
         }
 
-        if (this.pool.installAll) {
-            await this.getPackageArtifacts(restrictedPackages);
-        }
+        const installArtifacts = this.pool.installAll && await this.getPackageArtifacts(restrictedPackages);
 
         let checkpointPackages = this.getcheckPointPackages(projectConfig,new ConsoleLogger(), );
 
-        let externalPackageResolver = new ExternalPackage2DependencyResolver(
-            this.hubOrg.getConnection(),
-            projectConfig,
-            this.pool.keys
-        );
-        let externalPackage2s = await externalPackageResolver.resolveExternalPackage2DependenciesToVersions();
+        const externalPackage2s = this.pool.releaseConfigFile ? [] : await this.resolvePoolDependencies(projectConfig);
 
-        //Display resolved dependencies
-        let externalDependencyDisplayer = new ExternalDependencyDisplayer(externalPackage2s, new ConsoleLogger());
-        externalDependencyDisplayer.display();
-
-        let prepareASingleOrgImpl: PrepareOrgJob = new PrepareOrgJob(this.pool, checkpointPackages, externalPackage2s);
+        let prepareASingleOrgImpl: PrepareOrgJob = new PrepareOrgJob({ ...this.pool, installAll: installArtifacts }, checkpointPackages, externalPackage2s);
 
         let createPool: PoolCreateImpl = new PoolCreateImpl(
             this.hubOrg,
@@ -122,6 +113,17 @@ export default class PrepareImpl {
             let releaseDefinition = (await releaseDefinitionGenerator.exec()) as ReleaseDefinition;
             return Object.keys(releaseDefinition.artifacts);
         }
+    }
+
+    private async resolvePoolDependencies(projectConfig: any) {
+        const resolver = new ExternalPackage2DependencyResolver(
+            this.hubOrg.getConnection(),
+            getPrepareDependencyProjectConfig(projectConfig, process.cwd()),
+            this.pool.keys
+        );
+        const dependencies = await resolver.resolveExternalPackage2DependenciesToVersions();
+        new ExternalDependencyDisplayer(dependencies, new ConsoleLogger()).display();
+        return dependencies;
     }
 
     //Fetch all checkpoints
@@ -200,11 +202,23 @@ export default class PrepareImpl {
         }
     }
 
-    private async getPackageArtifacts(restrictedPackages?: string[]) {
+    private async getPackageArtifacts(restrictedPackages?: string[]): Promise<boolean> {
         //Filter Packages to be ignored from prepare to be fetched
         let packages = ProjectConfig.getAllPackageDirectoriesFromDirectory(null).filter((pkg) => {
             return isPkgToBeInstalled(pkg, restrictedPackages);
         });
+
+        const eligiblePackages = packages.filter((pkg) =>
+            (this.pool.fetchArtifacts && !isAliasMergeMode(pkg.aliasfy)) ||
+            isPackageEligibleForPrepare(pkg, process.cwd())
+        );
+        if (eligiblePackages.length === 0 && packages.some((pkg) => isAliasMergeMode(pkg.aliasfy))) {
+            SFPLogger.log(
+                'Skipping package installation during pool preparation because no selected packages are eligible.',
+                LoggerLevel.INFO
+            );
+            return false;
+        }
 
         let artifactFetcher: FetchAnArtifact;
         if (this.pool.fetchArtifacts) {
@@ -221,7 +235,7 @@ export default class PrepareImpl {
 
             //During Prepare, there could be a race condition where a main is merged with a new package
             //but the package is not yet available in the validated package list and can cause prepare to fail
-            for (const pkg of packages) {
+            for (const pkg of eligiblePackages) {
                 try {
                     let latestGitTagVersion: GitTags = new GitTags(git, pkg.package);
                     let version = await latestGitTagVersion.getVersionFromLatestTag();
@@ -272,6 +286,8 @@ export default class PrepareImpl {
             }
             buildArtifactsLogGroup.end();
         }
+
+        return true;
 
         function isPkgToBeInstalled(pkg, restrictedPackages?: string[]): boolean {
             let ignoreOnStageFound = pkg.ignoreOnStage?.find((stage) => {

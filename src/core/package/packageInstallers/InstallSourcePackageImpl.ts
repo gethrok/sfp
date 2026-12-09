@@ -9,7 +9,7 @@ import { InstallPackage, SfpPackageInstallationOptions } from './InstallPackage'
 import DeploySourceToOrgImpl, { DeploymentOptions } from '../../deployers/DeploySourceToOrgImpl';
 import PackageEmptyChecker from '../validators/PackageEmptyChecker';
 import { TestLevel } from '../../apextest/TestOptions';
-import SfpPackage from '../SfpPackage';
+import SfpPackage, { isAliasMergeMode } from '../SfpPackage';
 import SFPOrg from '../../org/SFPOrg';
 import { ComponentSet } from '@salesforce/source-deploy-retrieve';
 import ProjectConfig from '../../project/ProjectConfig';
@@ -43,9 +43,6 @@ export default class InstallSourcePackageImpl extends InstallPackage {
         let tempDir = tmpDirObj.name;
 
         try {
-            //Handle the right force ignore file
-            this.handleForceIgnores();
-
             // Apply Destructive Manifest
             await this.applyDestructiveChanges();
 
@@ -203,17 +200,9 @@ export default class InstallSourcePackageImpl extends InstallPackage {
         }
     }
 
-    private handleForceIgnores() {
+    protected applyForceIgnore(): void {
         if (this.pathToReplacementForceIgnore) {
             this.replaceForceIgnoreInSourceDirectory(this.sfpPackage.sourceDir, this.pathToReplacementForceIgnore);
-
-
-            //Handle Diff condition
-            // if (this.isDiffFolderAvailable)
-            //     this.replaceForceIgnoreInSourceDirectory(
-            //         path.join(this.sfpPackage.sourceDir, 'diff'),
-            //         this.pathToReplacementForceIgnore
-            //     );
         }
     }
 
@@ -250,7 +239,7 @@ export default class InstallSourcePackageImpl extends InstallPackage {
     }
 
     private async reconcileProfilesBeforeDeployment(sourceDirectoryPath: string, target_org: string, tempDir: string) {
-        let profileFolders: any;
+        let profileFolders: string[] = [];
         let isReconcileActivated: boolean = false;
         let isReconcileErrored: boolean = false;
         try {
@@ -269,9 +258,12 @@ export default class InstallSourcePackageImpl extends InstallPackage {
                 this.logger
             );
             //copy the original profiles to temporary location
-            profileFolders = globSync('**/profiles', {
-                cwd: path.join(sourceDirectoryPath),
-            });
+            const profileSearchDirectory = isAliasMergeMode(this.packageDescriptor.aliasfy)
+                ? path.join(sourceDirectoryPath, this.packageDirectory)
+                : sourceDirectoryPath;
+            profileFolders = globSync('**/profiles', { cwd: profileSearchDirectory }).map((folder) =>
+                path.relative(sourceDirectoryPath, path.join(profileSearchDirectory, folder))
+            );
             if (profileFolders.length > 0) {
                 profileFolders.forEach((folder) => {
                     fs.copySync(path.join(sourceDirectoryPath, folder), path.join(tempDir, folder));
@@ -280,7 +272,7 @@ export default class InstallSourcePackageImpl extends InstallPackage {
             //Now Reconcile
             let reconcileProfileAgainstOrg: ReconcileProfileAgainstOrgImpl = new ReconcileProfileAgainstOrgImpl(
                 this.sfpOrg,
-                path.join(sourceDirectoryPath),
+                profileSearchDirectory,
                 this.logger
             );
             await reconcileProfileAgainstOrg.exec();
@@ -321,7 +313,9 @@ export default class InstallSourcePackageImpl extends InstallPackage {
             //Now Reconcile
             let reconcileProfileAgainstOrg: ReconcileProfileAgainstOrgImpl = new ReconcileProfileAgainstOrgImpl(
                 this.sfpOrg,
-                sourceDirectoryPath,
+                isAliasMergeMode(this.packageDescriptor.aliasfy)
+                    ? path.join(sourceDirectoryPath, sourceDirectory)
+                    : sourceDirectoryPath,
                 this.logger
             );
             await reconcileProfileAgainstOrg.exec();

@@ -942,10 +942,25 @@
             }
         },
         "packageDirectory.aliasfy": {
-                    "type": "boolean",
-                    "title": "Aliasfy the package",
-                    "description": "Deploy a subfolder in a source package that matches the alias of the org"
+            "title": "Aliasfy the package",
+            "description": "Deploy a subfolder in a source package that matches the target org alias.",
+            "oneOf": [
+                {
+                    "type": "boolean"
                 },
+                {
+                    "type": "object",
+                    "required": ["mergeMode"],
+                    "additionalProperties": false,
+                    "properties": {
+                        "mergeMode": {
+                            "type": "boolean",
+                            "description": "Inherit missing files from default when building each alias folder."
+                        }
+                    }
+                }
+            ]
+        },
         "packageDirectory.alwaysDeploy": {
             "type": "boolean",
             "title": "Always deploy the package",

@@ -119,6 +119,31 @@ Run the Release workflow on a branch to verify the package and both images. A pu
 
 Pool and validation output contains org identifiers and ordinary URLs. For a fetched org, use the Salesforce CLI authorization already created in the job and pass its username or alias as the target org. For example, run `sf org open --target-org <username-or-alias>` from the same authorized environment. Configure credentials for separate jobs through your CI secret store.
 
+### Aliasified source packages with shared metadata
+
+Set `aliasfy` on a source package in `sfdx-project.json`:
+
+```json
+{
+  "path": "packages/env-settings",
+  "package": "env-settings",
+  "versionNumber": "1.0.0.0",
+  "aliasfy": { "mergeMode": true }
+}
+```
+
+Keep shared metadata under `packages/env-settings/default/` and put each org's additions and overrides in a sibling folder named for its Salesforce CLI alias, such as `uat/` or `prod/`. At build time sfp copies missing files from `default/` into each alias folder in the artifact. A file with the same relative path in an alias folder takes precedence. The source checkout stays intact. For an org without a matching alias folder, including production, installation falls back to `default/` when it exists.
+
+Inheritance applies to individual files, including files in a multi-file component. For example, an LWC JavaScript override in `prod/` still inherits the HTML and metadata XML from `default/` when those files are absent in `prod/`. Omitting a file from an alias folder does not remove it from the deployed component. Keep complementary files compatible with each other and use a separate package if an environment needs an entirely different file set.
+
+Pool preparation skips merge-mode packages without a top-level `default/` directory and external package dependencies used only by those packages. You can still build and install a package without `default/` into an org with a matching alias.
+
+For field history and feed tracking, put `postDeploy/history-tracking.yml` and `postDeploy/feed-tracking.yml` under `default/` for shared settings or under an alias folder for an override. During installation, sfp reads those files from the selected folder in the artifact and logs a warning if it cannot process them.
+
+Apex validation uses test classes and coverage targets from the selected folder, subject to the deployment's ignore rules. If the selection has no test classes, package test execution is skipped.
+
+Use the updated CLI for both build and deployment. The existing `"aliasfy": true` setting keeps its sandbox-only fallback behavior.
+
 #### Maintainers
 
 List of Maintainers are available in the [link](https://docs.flxbl.io/about-us)
