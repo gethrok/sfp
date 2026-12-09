@@ -1,21 +1,19 @@
 import * as fs from 'fs-extra';
 const path = require('path');
 const { globSync } = require('glob');
-import { CharStreams } from 'antlr4ts';
 
 import ApexTypeListener from './listeners/ApexTypeListener';
 
-import {
-    ApexLexer,
-    ApexParser,
-    ApexParserListener,
-    CaseInsensitiveInputStream,
-    ThrowingErrorListener,
-    CommonTokenStream,
-    ParseTreeWalker,
-} from '@apexdevtools/apex-parser';
+import { ApexErrorListener, ApexParserFactory, ApexParseTreeWalker } from '@apexdevtools/apex-parser';
 import SFPLogger, { LoggerLevel } from '@flxbl-io/sfp-logger';
 import { ApexClasses } from '../../package/SfpPackage';
+
+class ThrowingApexErrorListener extends ApexErrorListener {
+    apexSyntaxError(line: number, column: number, message: string): never {
+        // The parser's built-in exception in 5.3.0 drops the diagnostic message.
+        throw Object.assign(new Error(message), { line, column });
+    }
+}
 
 /**
  * Get Apex type of cls files in a search directory.
@@ -52,13 +50,8 @@ export default class ApexTypeFetcher {
             // Parse cls file
             let compilationUnitContext;
             try {
-                let lexer = new ApexLexer(new CaseInsensitiveInputStream(CharStreams.fromString(clsPayload)));
-                let tokens: CommonTokenStream = new CommonTokenStream(lexer);
-
-                let parser = new ApexParser(tokens);
-                parser.removeErrorListeners();
-                parser.addErrorListener(new ThrowingErrorListener());
-
+                const parser = ApexParserFactory.createParser(clsPayload);
+                parser.addErrorListener(new ThrowingApexErrorListener());
                 compilationUnitContext = parser.compilationUnit();
             } catch (err) {
                 SFPLogger.log(`Failed to parse ${clsFile} in ${this.searchDir}`, LoggerLevel.WARN);
@@ -73,7 +66,7 @@ export default class ApexTypeFetcher {
             let apexTypeListener: ApexTypeListener = new ApexTypeListener();
 
             // Walk parse tree to determine Apex type
-            ParseTreeWalker.DEFAULT.walk(apexTypeListener as ApexParserListener, compilationUnitContext);
+            ApexParseTreeWalker.DEFAULT.walk(apexTypeListener, compilationUnitContext);
 
             let apexType = apexTypeListener.getApexType();
 
