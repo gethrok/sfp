@@ -113,7 +113,7 @@ docker run --rm sfp-lite:local sfp --version
 
 ### Publishing
 
-Run the Release workflow on a branch to verify the package and both images. A pushed tag matching the version in `package.json`, such as `v39.8.1`, publishes the tested tarball to GitHub Packages, attaches it to the GitHub release, and signs the versioned images in GHCR. The workflow uses the fork's GitHub Actions token.
+Run the Release workflow on a branch to verify the package and both images. A pushed tag matching the version in `package.json`, such as `v39.8.1`, publishes the tested tarball to GitHub Packages, attaches it to the GitHub release, and signs the versioned images in GHCR. The workflow uses the fork's GitHub Actions token. To retry publication of an existing tag, run Release on the default branch and enter that tag in `release_tag`.
 
 ### Scratch-org authentication
 
