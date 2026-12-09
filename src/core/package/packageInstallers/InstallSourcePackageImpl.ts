@@ -43,9 +43,6 @@ export default class InstallSourcePackageImpl extends InstallPackage {
         let tempDir = tmpDirObj.name;
 
         try {
-            //Handle the right force ignore file
-            this.handleForceIgnores();
-
             // Apply Destructive Manifest
             await this.applyDestructiveChanges();
 
@@ -203,17 +200,9 @@ export default class InstallSourcePackageImpl extends InstallPackage {
         }
     }
 
-    private handleForceIgnores() {
+    protected applyForceIgnore(): void {
         if (this.pathToReplacementForceIgnore) {
             this.replaceForceIgnoreInSourceDirectory(this.sfpPackage.sourceDir, this.pathToReplacementForceIgnore);
-
-
-            //Handle Diff condition
-            // if (this.isDiffFolderAvailable)
-            //     this.replaceForceIgnoreInSourceDirectory(
-            //         path.join(this.sfpPackage.sourceDir, 'diff'),
-            //         this.pathToReplacementForceIgnore
-            //     );
         }
     }
 

@@ -55,6 +55,10 @@ Also to ensure care is being taken not to allow contents in default is being dep
 
 The above also considers backward compatibility for existing users.
 
+### Opt-in merge mode for source packages
 
+With `"aliasfy": { "mergeMode": true }`, sfp copies missing files from the top-level `default/` folder into each sibling alias folder when building an artifact. Installation uses the matching top-level alias or falls back to `default/` for any org type. An alias can override individual files within a metadata component.
+
+Pool preparation skips merge-mode packages without `default/` and external dependencies used only by those packages. During installation and validation, sfp uses the selected alias and the effective deployment ignore rules to determine which metadata and Apex tests apply.
 
 <!-- markdownlint-disable-file MD013 -->

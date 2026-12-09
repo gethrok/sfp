@@ -18,20 +18,20 @@ export default class FTAnalyser implements PackageAnalyzer {
         logger: Logger,
         packageDirectory?: string
     ): Promise<SfpPackage> {
+        const directory = packageDirectory ?? path.join(
+            sfpPackage.workingDirectory || sfpPackage.projectDirectory || '',
+            sfpPackage.packageDirectory || ''
+        );
+        const yamlPath = path.join(directory, 'postDeploy', 'feed-tracking.yml');
         let ftFields: Record<string, string[]> = {};
         try {
-            const directory = packageDirectory ?? path.join(
-                sfpPackage.workingDirectory || sfpPackage.projectDirectory || '',
-                sfpPackage.packageDirectory
-            );
-            const yamlPath = path.join(directory, 'postDeploy', 'feed-tracking.yml');
             const configuredFields = fs.existsSync(yamlPath)
                 ? (yaml.load(fs.readFileSync(yamlPath, 'utf8')) ?? {}) as Record<string, string[]>
                 : {};
 
             ftFields = await this.addFieldsFromComponentSet(configuredFields, componentSet);
         } catch (error) {
-            SFPLogger.log(`Unable to process Feed Tracking due to ${error.message}`, LoggerLevel.TRACE, logger);
+            SFPLogger.log(`Unable to process Feed Tracking using ${yamlPath}: ${error.message}`, LoggerLevel.WARN, logger);
         }
 
         sfpPackage['isFTFieldFound'] = Object.keys(ftFields).length > 0;

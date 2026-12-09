@@ -24,7 +24,7 @@ import { COLOR_ERROR } from "@flxbl-io/sfp-logger";
 import SfpPackage, {
 	PackageType,
 } from "../../core/package/SfpPackage";
-import isPackageEligibleForPrepare from "../../core/package/isPackageEligibleForPrepare";
+import isPackageEligibleForPrepare, { getPrepareDependencyProjectConfig } from "../../core/package/isPackageEligibleForPrepare";
 import SfpPackageBuilder from "../../core/package/SfpPackageBuilder";
 import getFormattedTime from "../../core/utils/GetFormattedTime";
 import {
@@ -859,6 +859,9 @@ export default class BuildImpl {
 	}
 
 	private async resolvePackageDependencies(projectConfig: any) {
+		if (this.props.currentStage === Stage.PREPARE) {
+			projectConfig = getPrepareDependencyProjectConfig(projectConfig, this.props.projectDirectory);
+		}
 		let isDependencyResolverEnabled =
 			!projectConfig?.plugins?.sfp
 				?.disableTransitiveDependencyResolver;

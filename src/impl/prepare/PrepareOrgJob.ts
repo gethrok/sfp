@@ -19,6 +19,7 @@ import InstallUnlockedPackageCollection from '../../core/package/packageInstalle
 import SFPOrg from '../../core/org/SFPOrg';
 import { PreDeployHook } from '../deploy/PreDeployHook';
 import SfpPackage from '../../core/package/SfpPackage';
+import { getPrepareDependencyProjectConfig } from '../../core/package/isPackageEligibleForPrepare';
 import ExternalPackage2DependencyResolver from '../../core/package/dependencies/ExternalPackage2DependencyResolver';
 import ExternalDependencyDisplayer from '../../core/display/ExternalDependencyDisplayer';
 import ProjectConfig from '../../core/project/ProjectConfig';
@@ -240,12 +241,10 @@ export default class PrepareOrgJob extends PoolJobExecutor implements PreDeployH
         //Resolve external package dependencies
         let externalPackageResolver = new ExternalPackage2DependencyResolver(
             hubOrg.getConnection(),
-            ProjectConfig.getSFDXProjectConfig(null),
+            getPrepareDependencyProjectConfig(ProjectConfig.getSFDXProjectConfig(null), process.cwd(), sfpPackage.packageName),
             keys
         );
-        let externalPackage2s = await externalPackageResolver.resolveExternalPackage2DependenciesToVersions(
-            [sfpPackage?.packageName]
-        );
+        let externalPackage2s = await externalPackageResolver.resolveExternalPackage2DependenciesToVersions();
 
         if (sfpPackage) {
             SFPLogger.log(

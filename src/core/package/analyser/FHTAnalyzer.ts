@@ -20,20 +20,20 @@ export default class FHTAnalyser implements PackageAnalyzer {
         logger: Logger,
         packageDirectory?: string
     ): Promise<SfpPackage> {
+        const directory = packageDirectory ?? path.join(
+            sfpPackage.workingDirectory || sfpPackage.projectDirectory || '',
+            sfpPackage.packageDirectory || ''
+        );
+        const yamlPath = path.join(directory, 'postDeploy', 'history-tracking.yml');
         let fhtFields: Record<string, string[]> = {};
         try {
-            const directory = packageDirectory ?? path.join(
-                sfpPackage.workingDirectory || sfpPackage.projectDirectory || '',
-                sfpPackage.packageDirectory
-            );
-            const yamlPath = path.join(directory, 'postDeploy', 'history-tracking.yml');
             const configuredFields = fs.existsSync(yamlPath)
                 ? (yaml.load(fs.readFileSync(yamlPath, 'utf8')) ?? {}) as Record<string, string[]>
                 : {};
 
             fhtFields = await this.addFieldsFromComponentSet(configuredFields, componentSet);
         } catch (error) {
-            SFPLogger.log(`Unable to process Field History Tracking due to ${error.message}`, LoggerLevel.TRACE, logger);
+            SFPLogger.log(`Unable to process Field History Tracking using ${yamlPath}: ${error.message}`, LoggerLevel.WARN, logger);
         }
 
         sfpPackage['isFHTFieldFound'] = Object.keys(fhtFields).length > 0;

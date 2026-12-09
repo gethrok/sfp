@@ -4,22 +4,32 @@ import path from 'node:path';
 import SFPLogger, { LoggerLevel, VoidLogger } from '@flxbl-io/sfp-logger';
 import ArtifactFetcher from '../../../src/core/artifacts/ArtifactFetcher';
 import ArtifactGenerator from '../../../src/core/artifacts/generators/ArtifactGenerator';
+import { RunAllTestsInPackageOptions, RunSpecifiedTestsOption } from '../../../src/core/apextest/TestOptions';
+import TriggerApexTests from '../../../src/core/apextest/TriggerApexTests';
 import GeneratePackageChangelog from '../../../src/core/changelog/GeneratePackageChangelog';
 import { DeploymentType } from '../../../src/core/deployers/DeploymentExecutor';
+import DeploySourceToOrgImpl from '../../../src/core/deployers/DeploySourceToOrgImpl';
 import OrgDetailsFetcher, { OrgDetails } from '../../../src/core/org/OrgDetailsFetcher';
 import SFPOrg from '../../../src/core/org/SFPOrg';
+import PicklistAnalyzer from '../../../src/core/package/analyser/PicklistAnalyzer';
 import SfpPackage from '../../../src/core/package/SfpPackage';
 import PackageDiffImpl from '../../../src/core/package/diff/PackageDiffImpl';
 import SfpPackageBuilder from '../../../src/core/package/SfpPackageBuilder';
+import SfpPackageInstaller from '../../../src/core/package/SfpPackageInstaller';
 import { SfpPackageInstallationOptions } from '../../../src/core/package/packageInstallers/InstallPackage';
 import InstallSourcePackageImpl from '../../../src/core/package/packageInstallers/InstallSourcePackageImpl';
+import InstallUnlockedPackageCollection from '../../../src/core/package/packageInstallers/InstallUnlockedPackageCollection';
+import { PackageInstallationStatus } from '../../../src/core/package/packageInstallers/PackageInstallationResult';
+import PermissionSetGroupUpdateAwaiter from '../../../src/core/permsets/PermissionSetGroupUpdateAwaiter';
 import ProjectConfig from '../../../src/core/project/ProjectConfig';
 import { PoolConfig } from '../../../src/core/scratchorg/pool/PoolConfig';
 import DeployImpl, { DeploymentMode } from '../../../src/impl/deploy/DeployImpl';
 import ImpactedPackagesResolver from '../../../src/impl/impact/ImpactedPackagesResolver';
 import BuildImpl from '../../../src/impl/parallelBuilder/BuildImpl';
 import PrepareImpl from '../../../src/impl/prepare/PrepareImpl';
+import PrepareOrgJob from '../../../src/impl/prepare/PrepareOrgJob';
 import { Stage } from '../../../src/impl/Stage';
+import ValidateImpl, { ValidateAgainst, ValidationMode } from '../../../src/impl/validate/ValidateImpl';
 import ProjectValidation from '../../../src/ProjectValidation';
 
 class TestInstaller extends InstallSourcePackageImpl {
@@ -30,7 +40,7 @@ class TestInstaller extends InstallSourcePackageImpl {
     }
 
     async selectDeploymentTests(sfpPackage: SfpPackage): Promise<string> {
-        await this.selectPackageDirectory(sfpPackage);
+        await this.analyzeSelectedAlias(sfpPackage);
         const options = await this.generateDeploymentOptions('60', true, false, 'user@example.com', '63.0');
         return options.specifiedTests;
     }
@@ -81,21 +91,57 @@ describe('aliasfy merge mode', () => {
         return path.join(source, packagePath, alias, 'main', 'default', 'customPermissions', `${name}.customPermission-meta.xml`);
     }
 
-    function addApexTest(folder: string, name: string) {
+    function addApexClass(folder: string, name: string, source: string) {
         const file = path.join(packagePath, folder, 'main', 'default', 'classes', `${name}.cls`);
-        fs.outputFileSync(file, `@IsTest private class ${name} { @IsTest static void example() {} }`);
+        fs.outputFileSync(file, source);
         fs.writeFileSync(
             `${file}-meta.xml`,
             '<ApexClass xmlns="http://soap.sforce.com/2006/04/metadata"><apiVersion>63.0</apiVersion><status>Active</status></ApexClass>'
         );
     }
 
-    function installer(sfpPackage: SfpPackage, alias: string) {
-        const org = { getAlias: async () => alias, getUsername: () => 'user@example.com' } as SFPOrg;
+    function addApexTest(folder: string, name: string) {
+        addApexClass(folder, name, `@IsTest private class ${name} { @IsTest static void example() {} }`);
+    }
+
+    function addTrigger(folder: string, name: string) {
+        const file = path.join(packagePath, folder, 'main', 'default', 'triggers', `${name}.trigger`);
+        fs.outputFileSync(file, `trigger ${name} on Account (before insert) {}`);
+        fs.writeFileSync(
+            `${file}-meta.xml`,
+            '<ApexTrigger xmlns="http://soap.sforce.com/2006/04/metadata"><apiVersion>63.0</apiVersion><status>Active</status></ApexTrigger>'
+        );
+    }
+
+    function addPicklist(folder: string) {
+        fs.outputFileSync(
+            path.join(packagePath, folder, 'main', 'default', 'objects', 'Account', 'fields', 'Status__c.field-meta.xml'),
+            '<CustomField xmlns="http://soap.sforce.com/2006/04/metadata"><fullName>Status__c</fullName><label>Status</label><type>Picklist</type></CustomField>'
+        );
+    }
+
+    function targetOrg(alias: string) {
+        return { getAlias: async () => alias, getUsername: () => 'user@example.com', getConnection: () => undefined } as SFPOrg;
+    }
+
+    function installationOptions() {
         const options = new SfpPackageInstallationOptions();
         options.deploymentType = DeploymentType.MDAPI_DEPLOY;
         options.isInstallingForValidation = false;
-        return new TestInstaller(sfpPackage, org, options, logger);
+        options.disableArtifactCommit = true;
+        return options;
+    }
+
+    function installer(sfpPackage: SfpPackage, alias: string) {
+        return new TestInstaller(sfpPackage, targetOrg(alias), installationOptions(), logger);
+    }
+
+    function mockSourceDeployment() {
+        jest.spyOn(PermissionSetGroupUpdateAwaiter.prototype, 'waitTillAllPermissionSetGroupIsUpdated')
+            .mockResolvedValue(undefined);
+        jest.spyOn(OrgDetailsFetcher.prototype, 'getOrgDetails').mockResolvedValue({ isSandbox: true } as OrgDetails);
+        return jest.spyOn(DeploySourceToOrgImpl.prototype, 'exec')
+            .mockResolvedValue({ result: true, deploy_id: 'mock-deployment', message: '' });
     }
 
     it('validates, builds, and reads a merged artifact with alias overrides and a default fallback', async () => {
@@ -137,6 +183,81 @@ describe('aliasfy merge mode', () => {
             .toEqual(['SharedTest', 'UatTest']);
     });
 
+    it('passes the installed alias Apex tests and coverage targets to validation', async () => {
+        writeProject({ mergeMode: true });
+        addApexTest('default', 'SharedTest');
+        addApexTest('uat', 'UatTest');
+        addApexTest('prod', 'ProdTest');
+        addApexClass('prod', 'ProdClass', 'public class ProdClass {}');
+        addApexClass('uat', 'UatClass', 'public class UatClass {}');
+        addTrigger('prod', 'ProdTrigger');
+        addTrigger('uat', 'UatTrigger');
+        const built = await SfpPackageBuilder.buildPackageFromProjectDirectory(logger, project, packageName);
+        built.sourceDir = built.workingDirectory;
+
+        const deploySource = mockSourceDeployment();
+        const options = installationOptions();
+        options.isInstallingForValidation = true;
+        const installation = await SfpPackageInstaller.installPackage(logger, built, targetOrg('prod'), options);
+        expect(installation.result).toBe(PackageInstallationStatus.Succeeded);
+        expect(deploySource).toHaveBeenCalledTimes(1);
+
+        fs.writeFileSync(path.join(built.sourceDir, '.forceignore'), '**/ProdTest.cls*\n**/SharedTest.cls*\n');
+        const installationWithoutTests = await SfpPackageInstaller.installPackage(logger, built, targetOrg('prod'), options);
+        expect(installationWithoutTests).toMatchObject({
+            result: PackageInstallationStatus.Succeeded, deploymentApex: { isApexFound: true, apexTestClassses: [] },
+        });
+
+        const runTests = jest.spyOn(TriggerApexTests.prototype, 'exec')
+            .mockResolvedValue({ id: 'mock-validation', result: true, message: '' });
+        for (const validationMode of [ValidationMode.FAST_FEEDBACK, ValidationMode.THOROUGH]) {
+            const validate = new ValidateImpl({
+                validateAgainst: ValidateAgainst.PROVIDED_ORG, validationMode,
+                coverageThreshold: 75, logsGroupSymbol: [], disableArtifactCommit: true,
+            });
+            await expect(validate.postDeployPackage(built, installation, 'user@example.com'))
+                .resolves.toMatchObject({ isToFailDeployment: false });
+            await expect(validate.postDeployPackage(built, installationWithoutTests, 'user@example.com'))
+                .resolves.toMatchObject({ isToFailDeployment: false });
+        }
+
+        expect(runTests).toHaveBeenCalledTimes(2);
+        const [fastFeedback, thorough] = runTests.mock.contexts.map((run) => run['testOptions'] as RunSpecifiedTestsOption);
+        expect(fastFeedback.specifiedTests.split(',').sort()).toEqual(['ProdTest', 'SharedTest']);
+        expect(thorough.specifiedTests.split(',').sort()).toEqual(['ProdTest', 'SharedTest']);
+        expect((thorough as RunAllTestsInPackageOptions).sfppackage).toMatchObject({
+            apexClassWithOutTestClasses: ['ProdClass'], triggers: ['ProdTrigger'],
+        });
+        expect(built.apexTestClassses).toContain('UatTest');
+        expect(built.apexClassWithOutTestClasses).toContain('UatClass');
+    });
+
+    it('uses the prepare ignore rules before analyzers and deployment select components', async () => {
+        writeProject({ mergeMode: true });
+        addApexTest('default', 'SharedTest');
+        addApexTest('default', 'IgnoredTest');
+        addPicklist('default');
+        const built = await SfpPackageBuilder.buildPackageFromProjectDirectory(logger, project, packageName);
+        built.sourceDir = built.workingDirectory;
+        fs.writeFileSync(path.join(built.sourceDir, '.forceignore'), '**/classes/**\n**/fields/**\n');
+        fs.outputFileSync(path.join(built.sourceDir, 'forceignores', '.prepareignore'), '**/IgnoredTest.cls*\n');
+        const analyze = jest.spyOn(PicklistAnalyzer.prototype, 'analyze');
+        const deploySource = mockSourceDeployment();
+
+        const installation = await SfpPackageInstaller.installPackage(
+            logger, built, targetOrg('scratch'), installationOptions(), { currentStage: Stage.PREPARE }
+        );
+        expect(installation).toMatchObject({
+            result: PackageInstallationStatus.Succeeded, deploymentApex: { apexTestClassses: ['SharedTest'] },
+        });
+        const analyzed = await analyze.mock.results[0].value;
+        expect(analyzed.isPickListsFound).toBe(true);
+        const deployedNames = deploySource.mock.contexts[0]['componentSet'].getSourceComponents().toArray()
+            .map((component) => component.fullName);
+        expect(deployedNames).toEqual(expect.arrayContaining(['SharedTest', 'Account.Status__c']));
+        expect(deployedNames).not.toContain('IgnoredTest');
+    });
+
     it('isolates tracking results and reads YAML from the selected merged alias', async () => {
         writeProject({ mergeMode: true });
         addPermission('default', 'Shared', 'Shared label');
@@ -151,10 +272,12 @@ describe('aliasfy merge mode', () => {
         fs.outputFileSync(path.join(packagePath, 'invalid', history), '[');
         fs.outputFileSync(path.join(packagePath, 'invalid', feed), '[');
         fs.ensureDirSync(path.join(packagePath, 'prod'));
+        addPicklist('uat');
 
         const built = await SfpPackageBuilder.buildPackageFromProjectDirectory(logger, project, packageName);
         built.sourceDir = built.workingDirectory;
         const packageTracking = {
+            isPickListsFound: true,
             isFHTFieldFound: true,
             fhtFields: { Account: ['RootHistory__c'] },
             isFTFieldFound: true,
@@ -163,12 +286,14 @@ describe('aliasfy merge mode', () => {
         expect(built).toMatchObject(packageTracking);
 
         expect(await installer(built, 'uat').analyzeSelectedAlias(built)).toMatchObject({
+            isPickListsFound: true,
             isFHTFieldFound: true,
             fhtFields: { Account: ['UatHistory__c'] },
             isFTFieldFound: true,
             ftFields: { Account: ['UatFeed__c'] },
         });
         expect(await installer(built, 'prod').analyzeSelectedAlias(built)).toMatchObject({
+            isPickListsFound: false,
             isFHTFieldFound: true,
             fhtFields: { Account: ['SharedHistory__c'] },
             isFTFieldFound: false,
@@ -180,6 +305,12 @@ describe('aliasfy merge mode', () => {
             expect(analyzed['fhtFields']).toEqual({});
             expect(analyzed['isFTFieldFound']).toBe(false);
             expect(analyzed['ftFields']).toEqual({});
+        }
+        for (const configFile of [history, feed]) {
+            expect(SFPLogger.log).toHaveBeenCalledWith(
+                expect.stringContaining(path.join(built.sourceDir, packagePath, 'invalid', configFile)),
+                LoggerLevel.WARN, logger
+            );
         }
         expect(built).toMatchObject(packageTracking);
     });
@@ -292,5 +423,49 @@ describe('aliasfy merge mode', () => {
         const prepare = new PrepareImpl(undefined, { fetchArtifacts } as PoolConfig, LoggerLevel.INFO);
 
         await expect(prepare['getPackageArtifacts']()).resolves.toBe(false);
+    });
+
+    it('resolves external dependencies required by prepare packages and their dependencies', async () => {
+        const projectConfig = {
+            packageDirectories: [
+                {
+                    path: 'merged', package: 'merged', versionNumber: '1.0.0.0', aliasfy: { mergeMode: true },
+                    dependencies: [{ package: 'shared' }, { package: 'indirect', versionNumber: '1.0.0.LATEST' }],
+                },
+                {
+                    path: 'alias-only', package: 'alias-only', versionNumber: '1.0.0.0', aliasfy: { mergeMode: true },
+                    dependencies: [{ package: 'missing' }, { package: 'shared' }],
+                },
+                {
+                    path: 'indirect', package: 'indirect', versionNumber: '1.0.0.0', aliasfy: { mergeMode: true },
+                    dependencies: [{ package: 'transitive' }],
+                },
+            ],
+            packageAliases: {
+                shared: '04t000000000001AAA', indirect: '0Ho000000000001AAA', transitive: '04t000000000002AAA',
+            },
+        };
+        fs.ensureDirSync('merged/default');
+        fs.ensureDirSync('alias-only/uat');
+        fs.ensureDirSync('indirect/uat');
+        fs.writeJsonSync('sfdx-project.json', projectConfig);
+        const prepare = new PrepareImpl(targetOrg('devhub'), {} as PoolConfig, LoggerLevel.INFO);
+        const poolDependencies = await prepare['resolvePoolDependencies'](projectConfig);
+        expect(poolDependencies.map((dependency) => dependency.name)).toEqual(['shared', 'transitive']);
+
+        const builder = new BuildImpl({
+            currentStage: Stage.PREPARE, projectDirectory: project, executorcount: 1, waitTime: 60,
+            isQuickBuild: true, isDiffCheckEnabled: false, buildNumber: 1, isBuildAllAsSourcePackages: false,
+        });
+        const buildConfig = await builder['resolvePackageDependencies'](projectConfig);
+        expect(buildConfig.packageDirectories.map((pkg) => pkg.package)).toEqual(['indirect', 'merged']);
+        expect(buildConfig.packageDirectories[1].dependencies).toContainEqual({ package: 'transitive' });
+
+        jest.spyOn(SFPOrg, 'create').mockResolvedValue(targetOrg('scratch'));
+        const install = jest.spyOn(InstallUnlockedPackageCollection.prototype, 'install').mockResolvedValue(undefined);
+        const job = new PrepareOrgJob({ releaseConfigFile: 'release.yml' } as PoolConfig, []);
+        const selectedPackage = Object.assign(new SfpPackage(), { package_name: 'merged' });
+        await job.preDeployPackage(selectedPackage, 'scratch', [], 'devhub', logger);
+        expect(install.mock.calls[0][0].map((dependency) => dependency.name)).toEqual(['shared', 'transitive']);
     });
 });

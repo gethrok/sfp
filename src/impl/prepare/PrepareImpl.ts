@@ -4,7 +4,7 @@ import isValidSfdxAuthUrl from '../../core/scratchorg/pool/prequisitecheck/IsVal
 import SFPLogger, { COLOR_KEY_MESSAGE, COLOR_WARNING, ConsoleLogger, Logger, LoggerLevel } from '@flxbl-io/sfp-logger';
 import ArtifactGenerator from '../../core/artifacts/generators/ArtifactGenerator';
 import ProjectConfig from '../../core/project/ProjectConfig';
-import isPackageEligibleForPrepare from '../../core/package/isPackageEligibleForPrepare';
+import isPackageEligibleForPrepare, { getPrepareDependencyProjectConfig } from '../../core/package/isPackageEligibleForPrepare';
 import { isAliasMergeMode } from '../../core/package/SfpPackage';
 import { Result } from 'neverthrow';
 import FetchAnArtifact from '../artifacts/FetchAnArtifact';
@@ -79,16 +79,7 @@ export default class PrepareImpl {
 
         let checkpointPackages = this.getcheckPointPackages(projectConfig,new ConsoleLogger(), );
 
-        let externalPackageResolver = new ExternalPackage2DependencyResolver(
-            this.hubOrg.getConnection(),
-            projectConfig,
-            this.pool.keys
-        );
-        let externalPackage2s = await externalPackageResolver.resolveExternalPackage2DependenciesToVersions();
-
-        //Display resolved dependencies
-        let externalDependencyDisplayer = new ExternalDependencyDisplayer(externalPackage2s, new ConsoleLogger());
-        externalDependencyDisplayer.display();
+        const externalPackage2s = this.pool.releaseConfigFile ? [] : await this.resolvePoolDependencies(projectConfig);
 
         let prepareASingleOrgImpl: PrepareOrgJob = new PrepareOrgJob({ ...this.pool, installAll: installArtifacts }, checkpointPackages, externalPackage2s);
 
@@ -122,6 +113,17 @@ export default class PrepareImpl {
             let releaseDefinition = (await releaseDefinitionGenerator.exec()) as ReleaseDefinition;
             return Object.keys(releaseDefinition.artifacts);
         }
+    }
+
+    private async resolvePoolDependencies(projectConfig: any) {
+        const resolver = new ExternalPackage2DependencyResolver(
+            this.hubOrg.getConnection(),
+            getPrepareDependencyProjectConfig(projectConfig, process.cwd()),
+            this.pool.keys
+        );
+        const dependencies = await resolver.resolveExternalPackage2DependenciesToVersions();
+        new ExternalDependencyDisplayer(dependencies, new ConsoleLogger()).display();
+        return dependencies;
     }
 
     //Fetch all checkpoints

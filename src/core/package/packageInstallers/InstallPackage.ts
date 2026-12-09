@@ -1,5 +1,5 @@
 import SFPLogger, { COLOR_KEY_MESSAGE, Logger, LoggerLevel } from '@flxbl-io/sfp-logger';
-import { PackageInstallationResult, PackageInstallationStatus } from './PackageInstallationResult';
+import { DeploymentApex, PackageInstallationResult, PackageInstallationStatus } from './PackageInstallationResult';
 import ProjectConfig from '../../project/ProjectConfig';
 import SFPStatsSender from '../../stats/SFPStatsSender';
 import AssignPermissionSets from '../../permsets/AssignPermissionSets';
@@ -48,6 +48,7 @@ export abstract class InstallPackage {
     protected packageDirectory;
 
     private _isArtifactToBeCommittedInOrg: boolean = true;
+    private deploymentApex?: DeploymentApex;
 
     public constructor(
         protected sfpPackage: SfpPackage,
@@ -59,6 +60,7 @@ export abstract class InstallPackage {
     public async exec(): Promise<PackageInstallationResult> {
         let startTime = Date.now();
         let elapsedTime: number;
+        this.deploymentApex = undefined;
         try {
             this.packageDescriptor = ProjectConfig.getSFDXPackageDescriptor(
                 this.sfpPackage.sourceDir,
@@ -73,8 +75,9 @@ export abstract class InstallPackage {
                     await this.assignPermsetsPreDeployment();
                     await this.executePreDeploymentScripts();
                     await this.setPackageDirectoryForPackage();
-                    await this.executePreDeployers();
                     await this.checkPackageDirectoryExists();
+                    this.applyForceIgnore();
+                    await this.executePreDeployers();
                     await this.install();
                     await this.assignPermsetsPostDeployment();
                     await this.executePostDeployers();
@@ -84,7 +87,7 @@ export abstract class InstallPackage {
                     elapsedTime = Date.now() - startTime;
                     this.sendMetricsWhenSuccessfullyInstalled(elapsedTime);
                 }
-                return { result: PackageInstallationStatus.Succeeded, elapsedTime: elapsedTime };
+                return { result: PackageInstallationStatus.Succeeded, elapsedTime, deploymentApex: this.deploymentApex };
             } else {
                 SFPLogger.log('Skipping Package Installation', LoggerLevel.INFO, this.logger);
                 return { result: PackageInstallationStatus.Skipped };
@@ -269,6 +272,8 @@ export abstract class InstallPackage {
 
     abstract install();
 
+    protected applyForceIgnore(): void {}
+
     private async assignPermsetsPostDeployment() {
         try {
             if (this.sfpPackage.assignPermSetsPostDeployment) {
@@ -355,6 +360,7 @@ export abstract class InstallPackage {
         const componentSet = ComponentSet.fromSource(directory);
         if (isAliasMergeMode(this.packageDescriptor.aliasfy)) {
             this.sfpPackage = Object.assign(new SfpPackage(), this.sfpPackage);
+            this.deploymentApex = this.getDeploymentApex(directory, componentSet);
         }
 
         let analyzers = AnalyzerRegistry.getAnalyzers();
@@ -415,6 +421,21 @@ export abstract class InstallPackage {
             : path.join(this.sfpPackage.projectDirectory, this.sfpPackage.packageDirectory);
     }
 
+    private getDeploymentApex(directory: string, componentSet: ComponentSet): DeploymentApex {
+        const components = componentSet.getSourceComponents().toArray();
+        const apexClasses = components.filter((component) => component.type.name === 'ApexClass');
+        const triggers = components.filter((component) => component.type.name === 'ApexTrigger')
+            .map((component) => component.fullName);
+        const apexFetcher = new ApexTypeFetcher(directory);
+        apexFetcher.getClassesClassifiedByType(apexClasses.map((component) => component.content).filter(Boolean));
+        return {
+            isApexFound: apexClasses.length > 0 || triggers.length > 0,
+            apexTestClassses: [...new Set(apexFetcher.getTestClasses())],
+            apexClassWithOutTestClasses: [...new Set(apexFetcher.getClassesOnlyExcludingTestsAndInterfaces())],
+            triggers: [...new Set(triggers)],
+        };
+    }
+
     protected async generateDeploymentOptions(
         waitTime: string,
         optimizeDeployment: boolean,
@@ -447,22 +468,7 @@ export abstract class InstallPackage {
         }
 
 
-        let { isApexFound, apexTestClassses } = this.sfpPackage;
-        if (isApexFound && isAliasMergeMode(this.packageDescriptor.aliasfy)) {
-            const directory = this.getDeploymentComponentDirectory();
-            const components = ComponentSet.fromSource(directory).getSourceComponents().toArray();
-            const apexClassNames = new Set(components
-                .filter((component) => component.type.name === 'ApexClass')
-                .map((component) => component.fullName));
-            isApexFound = apexClassNames.size > 0 || components.some((component) => component.type.name === 'ApexTrigger');
-            if (apexClassNames.size > 0) {
-                const apexFetcher = new ApexTypeFetcher(directory);
-                apexFetcher.getClassesClassifiedByType();
-                apexTestClassses = [...new Set(apexFetcher.getTestClasses().filter((name) => apexClassNames.has(name)))];
-            } else {
-                apexTestClassses = [];
-            }
-        }
+        const { isApexFound, apexTestClassses } = this.deploymentApex ?? this.sfpPackage;
 
        if (this.options.deploymentType == DeploymentType.MDAPI_DEPLOY && isApexFound && this.options.isInstallingForValidation == false) {
             if (orgDetails.isSandbox) {
