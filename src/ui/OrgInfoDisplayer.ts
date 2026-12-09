@@ -1,4 +1,4 @@
-import SFPLogger, { COLOR_HEADER, COLOR_KEY_VALUE, COLOR_KEY_MESSAGE, COLOR_TRACE } from "@flxbl-io/sfp-logger";
+import SFPLogger, { COLOR_HEADER, COLOR_KEY_VALUE, COLOR_KEY_MESSAGE } from "@flxbl-io/sfp-logger";
 import SFPOrg from "../core/org/SFPOrg";
 const Table = require("cli-table");
 import { LoggerLevel } from "@salesforce/core";
@@ -6,7 +6,6 @@ import GroupConsoleLogs from "./GroupConsoleLogs";
 import { COLON_MIDDLE_BORDER_TABLE } from "./TableConstants";
 import ScratchOrg from "../core/scratchorg/ScratchOrg";
 import { Align, getMarkdownTable } from "markdown-table-ts";
-import fs from "fs-extra";
 import FileOutputHandler from "../outputs/FileOutputHandler";
 
 export default class OrgInfoDisplayer {
@@ -30,42 +29,12 @@ export default class OrgInfoDisplayer {
       COLOR_KEY_MESSAGE(scratchOrg.username),
     ]);
     table.push([
-      COLOR_HEADER(`Password`),
-      COLOR_KEY_MESSAGE(scratchOrg.password),
-    ]);
-    table.push([
-      COLOR_HEADER(`Auth URL`),
-      COLOR_KEY_MESSAGE(scratchOrg.sfdxAuthUrl),
-    ]);
-    table.push([
       COLOR_HEADER(`Expiry`),
       COLOR_KEY_MESSAGE(scratchOrg.expiryDate),
     ]);
     SFPLogger.log(table.toString(), LoggerLevel.INFO);
 
-    SFPLogger.log(
-      COLOR_TRACE(
-        `You may use the following commands to authenticate to the org`,
-      ),
-      LoggerLevel.INFO,
-    );
-    SFPLogger.log(
-      COLOR_TRACE(`echo ${scratchOrg.sfdxAuthUrl} > ./authfile`),
-      LoggerLevel.INFO,
-    );
-    SFPLogger.log(
-      COLOR_TRACE(`sf org login sfdx-url --sfdx-url-file=authfile`),
-      LoggerLevel.INFO,
-    );
-    SFPLogger.log(
-      COLOR_TRACE(`sf org open --target-org=${scratchOrg.username}`),
-      LoggerLevel.INFO,
-    );
-
     SFPLogger.printHeaderLine('', COLOR_HEADER, LoggerLevel.INFO);
-
-
-
 
     groupSection.end();
   }
@@ -87,17 +56,8 @@ export default class OrgInfoDisplayer {
     tableData.table.body.push([`Org Id`, scratchOrg.orgId]);
     tableData.table.body.push([`Login URL`, scratchOrg.loginURL]);
     tableData.table.body.push([`Username`, scratchOrg.username]);
-    tableData.table.body.push([`Password`, scratchOrg.password]);
-    tableData.table.body.push([`Expiry`, scratchOrg.expiryDate]);
+    tableData.table.body.push([`Expiry`, scratchOrg.expiryDate ?? ""]);
     fileOutputHandler.appendOutput(pathToMarkDownFile, `\n\n${getMarkdownTable(tableData)}`);
-
-    fileOutputHandler.appendOutput(pathToMarkDownFile,
-      `\n\nYou may use the following commands to authenticate to the org`,);
-    fileOutputHandler.appendOutput(pathToMarkDownFile, `\`\`\``);
-    fileOutputHandler.appendOutput(pathToMarkDownFile, `echo ${scratchOrg.sfdxAuthUrl} > ./authfile`);
-    fileOutputHandler.appendOutput(pathToMarkDownFile, `sf org login sfdx-url --sfdx-url-file=authfile`);
-    fileOutputHandler.appendOutput(pathToMarkDownFile, `sf org open --target-org=${scratchOrg.username}`);
-    fileOutputHandler.appendOutput(pathToMarkDownFile, `\`\`\``);
 
   }
 
@@ -119,13 +79,7 @@ export default class OrgInfoDisplayer {
       COLOR_HEADER(`Username`),
       COLOR_KEY_MESSAGE(org.getUsername()),
     ]);
-    table.push([
-      COLOR_HEADER(`Front Door URL`),
-      COLOR_KEY_MESSAGE(org.getConnection().getAuthInfo().getOrgFrontDoorUrl())
-    ]);
     SFPLogger.log(table.toString(), LoggerLevel.INFO);
-
-
 
     SFPLogger.printHeaderLine('', COLOR_HEADER, LoggerLevel.INFO);
 
@@ -135,7 +89,7 @@ export default class OrgInfoDisplayer {
   public static writeOrgInfoToMarkDown(org: SFPOrg): void {
     const pathToMarkDownFile = `org-info.md`;
     const fileOutputHandler = FileOutputHandler.getInstance();
-    fileOutputHandler.appendOutput(pathToMarkDownFile, `\nPlease find the validation org details below`);
+    fileOutputHandler.writeOutput(pathToMarkDownFile, `\nPlease find the validation org details below`);
     let tableData = {
       table: {
           head:  [
@@ -148,7 +102,7 @@ export default class OrgInfoDisplayer {
   };
     tableData.table.body.push([`Org Id`,org.getOrgId()]);
     tableData.table.body.push([`Username`,org.getUsername()]);
-    tableData.table.body.push([`Login to the org`, `[Click Here](${org.getConnection().getAuthInfo().getOrgFrontDoorUrl()})`]);
+    tableData.table.body.push([`Instance URL`, org.getConnection().instanceUrl]);
     fileOutputHandler.appendOutput(pathToMarkDownFile, `\n\n${getMarkdownTable(tableData)}`);
 
   }

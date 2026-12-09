@@ -10,7 +10,7 @@ Messages.importMessagesDirectory(__dirname);
 
 // Load the specific messages for this file. Messages from @salesforce/command, @salesforce/core,
 // or any library that is using the messages framework can also be loaded this way.
-const messages = Messages.loadMessages('@flxbl-io/sfp', 'metrics_report');
+const messages = Messages.loadMessages('@gethrok/sfp', 'metrics_report');
 
 export default class Report extends SfpCommand {
   public static description = messages.getMessage('commandDescription');

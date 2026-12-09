@@ -4,7 +4,7 @@ import SFPLogger, { Logger, LoggerLevel } from '@flxbl-io/sfp-logger';
 import { globSync } from 'glob';
 import AdmZip = require('adm-zip');
 import semver = require('semver');
-import tar = require('tar');
+import { extractSync } from 'tar';
 
 export default class ArtifactFetcher {
     /**
@@ -102,10 +102,9 @@ export default class ArtifactFetcher {
         let unzippedArtifactsDirectory: string = `.sfpowerscripts/unzippedArtifacts/${this.makefolderid(8)}`;
         fs.mkdirpSync(unzippedArtifactsDirectory);
 
-        tar.x({
+        extractSync({
             file: artifact,
             cwd: unzippedArtifactsDirectory,
-            sync: true,
         });
 
         let packageMetadataFilePath = path.join(unzippedArtifactsDirectory, 'package', 'artifact_metadata.json');

@@ -50,3 +50,34 @@ describe('Provided a path to the artifacts folder containing sfp artifact', () =
         expect(artifacts).toEqual(new Array('/path/to/core_sfpowerscripts_artifact_1.0.0-5.tgz'));
     });
 });
+
+describe('reading release artifacts from disk', () => {
+    it('reads legacy ZIPs and npm-shaped tarballs', async () => {
+        const fs = await import('fs-extra');
+        const os = await import('node:os');
+        const path = await import('node:path');
+        const { createSync } = await import('tar');
+        const zipFixtures = path.resolve(__dirname, '../package/packageMerger/artifacts1');
+        const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'sfp-artifacts-'));
+        const originalDirectory = process.cwd();
+
+        try {
+            const archive = 'test_sfpowerscripts_artifact_1.0.0.tgz';
+            fs.ensureDirSync(path.join(directory, 'package', 'source'));
+            fs.writeJsonSync(path.join(directory, 'package', 'artifact_metadata.json'), { packageName: 'test' });
+            fs.writeJsonSync(path.join(directory, 'package', 'changelog.json'), {});
+            fs.writeFileSync(path.join(directory, 'package', 'source', 'fixture.txt'), 'fixture');
+            createSync({ cwd: directory, file: path.join(directory, archive), gzip: true }, ['package']);
+
+            process.chdir(directory);
+            const [zipArtifact] = ArtifactFetcher.fetchArtifacts(zipFixtures, 'core2');
+            const [tarArtifact] = ArtifactFetcher.fetchArtifacts(directory, 'test');
+            expect(fs.existsSync(zipArtifact.packageMetadataFilePath)).toBe(true);
+            expect(fs.readJsonSync(tarArtifact.packageMetadataFilePath)).toEqual({ packageName: 'test' });
+            expect(fs.readFileSync(path.join(tarArtifact.sourceDirectoryPath, 'fixture.txt'), 'utf8')).toBe('fixture');
+        } finally {
+            process.chdir(originalDirectory);
+            fs.removeSync(directory);
+        }
+    });
+});

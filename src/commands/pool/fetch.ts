@@ -2,7 +2,6 @@ import { Messages } from '@salesforce/core';
 import ScratchOrg from '../../core/scratchorg/ScratchOrg';
 import { AnyJson } from '@salesforce/ts-types';
 import PoolFetchImpl from '../../core/scratchorg/pool/PoolFetchImpl';
-import * as fs from 'fs-extra';
 import SFPLogger, { LoggerLevel } from '@flxbl-io/sfp-logger';
 import InstalledArtifactsDisplayer from '../../core/display/InstalledArtifactsDisplayer';
 import InstalledPackageDisplayer from '../../core/display/InstalledPackagesDisplayer';
@@ -23,7 +22,7 @@ Messages.importMessagesDirectory(__dirname);
 
 // Load the specific messages for this file. Messages from @salesforce/command, @salesforce/core,
 // or any library that is using the messages framework can also be loaded this way.
-const messages = Messages.loadMessages('@flxbl-io/sfp', 'scratchorg_poolFetch');
+const messages = Messages.loadMessages('@gethrok/sfp', 'scratchorg_poolFetch');
 
 export default class Fetch extends SfpCommand {
     public static description = messages.getMessage('commandDescription');
@@ -102,7 +101,15 @@ export default class Fetch extends SfpCommand {
             fetchImpl.setSourceTrackingOnFetch();
         }
 
-        let result = (await fetchImpl.execute()) as ScratchOrg;
+        const scratchOrg = (await fetchImpl.execute()) as ScratchOrg & { Id?: string };
+        const result = {
+            Id: scratchOrg.Id,
+            orgId: scratchOrg.orgId,
+            loginURL: scratchOrg.loginURL,
+            username: scratchOrg.username,
+            expiryDate: scratchOrg.expiryDate,
+            status: scratchOrg.status,
+        };
 
         if (!this.flags.json && !this.flags.sendtouser) {
             await this.displayOrgContents(result);
@@ -132,7 +139,7 @@ export default class Fetch extends SfpCommand {
             this.printFetchSummary(!this.flags.nosourcetracking, Date.now() - fetchStartTime);
         }
 
-        return result as AnyJson;
+        return result;
     }
 
     /**

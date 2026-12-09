@@ -29,7 +29,6 @@ export default class PoolListImpl extends PoolBaseImpl {
                 soDetail.orgId = element.ScratchOrg;
                 soDetail.loginURL = element.LoginUrl;
                 soDetail.username = element.SignupUsername;
-                soDetail.password = element.Password__c;
                 soDetail.expiryDate = element.ExpirationDate;
                 if (element.Allocation_status__c === 'Assigned') {
                     soDetail.status = 'In use';

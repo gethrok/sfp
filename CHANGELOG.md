@@ -1,5 +1,12 @@
 # Changelog
 
+## 39.8.1 (2026-12-09)
+
+- Remove passwords, auth URLs, and access-token-bearing front-door links from routine pool and validation output.
+- Patch production dependencies and ship the resolved dependency tree with the CLI.
+- Use Node.js 24 LTS for source builds and containers.
+- Publish the fork as `@gethrok/sfp` and build both container variants from the tested CLI tarball.
+
 ## [39.8.0](https://github.com/flxbl-io/sfp/compare/v39.7.0...v39.8.0) (2025-08-25)
 
 

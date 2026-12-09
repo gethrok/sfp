@@ -20,7 +20,6 @@ export default class PasswordGenerator {
                 const soap = userConnection.soap;
                 await soap.setPassword(userRecord[0].Id, pwd);
             } catch (e) {
-                console.log(e);
                 pwd = undefined;
                 if (e.message === 'INSUFFICIENT_ACCESS: Cannot set password for self') {
                     SFPLogger.log(

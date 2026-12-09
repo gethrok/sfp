@@ -46,6 +46,7 @@ export default class PoolFetchImpl extends PoolBaseImpl {
         const results = (await new ScratchOrgInfoFetcher(this.hubOrg).getScratchOrgsByTag(
             this.tag,
             this.mypool,
+            true,
             true
         )) as any;
 
@@ -240,8 +241,8 @@ export default class PoolFetchImpl extends PoolBaseImpl {
                 SFPLogger.log('Unable to autenticate to the scratch org', LoggerLevel.INFO);
                 return false;
             }
-        } catch (error) {
-            SFPLogger.log('Unable to autenticate to the scratch org due ' + error.message, LoggerLevel.ERROR);
+        } catch {
+            SFPLogger.log('Unable to authenticate to the scratch org using the stored credentials', LoggerLevel.ERROR);
             return false;
         }
     }

@@ -13,7 +13,7 @@ Messages.importMessagesDirectory(__dirname);
 
 // Load the specific messages for this file. Messages from @salesforce/command, @salesforce/core,
 // or any library that is using the messages framework can also be loaded this way.
-const messages = Messages.loadMessages('@flxbl-io/sfp', 'scratchorg_pool_metrics_publish');
+const messages = Messages.loadMessages('@gethrok/sfp', 'scratchorg_pool_metrics_publish');
 
 export default class Publish extends SfpCommand {
     public static description = messages.getMessage('commandDescription');
