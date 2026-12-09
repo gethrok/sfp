@@ -119,6 +119,23 @@ Run the Release workflow on a branch to verify the package and both images. A pu
 
 Pool and validation output contains org identifiers and ordinary URLs. For a fetched org, use the Salesforce CLI authorization already created in the job and pass its username or alias as the target org. For example, run `sf org open --target-org <username-or-alias>` from the same authorized environment. Configure credentials for separate jobs through your CI secret store.
 
+### Aliasified source packages with shared metadata
+
+Set `aliasfy` on a source package in `sfdx-project.json`:
+
+```json
+{
+  "path": "packages/env-settings",
+  "package": "env-settings",
+  "versionNumber": "1.0.0.0",
+  "aliasfy": { "mergeMode": true }
+}
+```
+
+Keep shared metadata under `packages/env-settings/default/` and put each org's additions and overrides in a sibling folder named for its Salesforce CLI alias, such as `uat/` or `prod/`. At build time sfp copies missing files from `default/` into each alias folder in the artifact. A file with the same relative path in an alias folder takes precedence. The source checkout stays intact. For an org without a matching alias folder, including production, installation falls back to `default/` when it exists.
+
+Use the updated CLI for both build and deployment. The existing `"aliasfy": true` setting keeps its sandbox-only fallback behavior.
+
 #### Maintainers
 
 List of Maintainers are available in the [link](https://docs.flxbl.io/about-us)

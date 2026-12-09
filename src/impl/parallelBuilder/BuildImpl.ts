@@ -22,6 +22,7 @@ import { COLOR_KEY_MESSAGE } from "@flxbl-io/sfp-logger";
 import { COLOR_HEADER } from "@flxbl-io/sfp-logger";
 import { COLOR_ERROR } from "@flxbl-io/sfp-logger";
 import SfpPackage, {
+	isAliasMergeMode,
 	PackageType,
 } from "../../core/package/SfpPackage";
 import SfpPackageBuilder from "../../core/package/SfpPackageBuilder";
@@ -421,11 +422,12 @@ export default class BuildImpl {
 			});
 		}
 
-		//       Ignore aliasfied packages on  stages fix #1289
+		// Standard aliasified source packages have no common metadata for the pool.
 		packageDescriptors = packageDescriptors.filter((pkg) => {
 			return !(
 				this.props.currentStage === "prepare" &&
 				pkg.aliasfy &&
+				!isAliasMergeMode(pkg.aliasfy) &&
 				pkg.type !== PackageType.Data
 			);
 		});

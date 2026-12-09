@@ -1,7 +1,7 @@
 import PackageDiffImpl, { PackageDiffOptions } from '../../core/package/diff/PackageDiffImpl';
 import { Stage } from '../Stage';
 import ProjectConfig from '../../core/project/ProjectConfig';
-import { PackageType } from '../../core/package/SfpPackage';
+import { isAliasMergeMode, PackageType } from '../../core/package/SfpPackage';
 import * as fs from 'fs-extra';
 import { Logger } from '@flxbl-io/sfp-logger';
 import BuildCollections from '../parallelBuilder/BuildCollections';
@@ -126,9 +126,14 @@ export default class ImpactedPackageResolver {
             });
         }
 
-        //       Ignore aliasfied packages on  stages fix #1289
+        // Standard aliasified source packages have no common metadata for the pool.
         packageDescriptors = packageDescriptors.filter((pkg) => {
-            return !(this.props.currentStage === 'prepare' && pkg.aliasfy && pkg.type !== PackageType.Data);
+            return !(
+                this.props.currentStage === 'prepare' &&
+                pkg.aliasfy &&
+                !isAliasMergeMode(pkg.aliasfy) &&
+                pkg.type !== PackageType.Data
+            );
         });
 
         for (const pkg of packageDescriptors) {
