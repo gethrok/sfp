@@ -3,7 +3,7 @@ import * as path from 'path';
 import * as fs from 'fs-extra';
 import * as rimraf from 'rimraf';
 import * as _ from 'lodash';
-import simplegit from 'simple-git';
+import { simpleGit as simplegit } from 'simple-git';
 import SFPLogger, { Logger, LoggerLevel } from '@flxbl-io/sfp-logger';
 import ProjectConfig from '../../project/ProjectConfig';
 import MetadataFiles from '../../metadata/MetadataFiles';

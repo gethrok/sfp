@@ -68,115 +68,56 @@ sfp is comprised of a suite of commands to aid in your end to end development cy
 sfp is constantly evolving and being driven by the passionate community that has embraced our ways of working.  We have introduced key utility commands over the years to solve pain points specific to the Salesforce Platform.  The commands have been successfully tested and used on large enterprise-scale implementations.  As we continue to grow the toolset, we hope to introduced more commands to address the future wave of challenges.
 
 
-#### Installing sfp locally
+## Maintained fork
 
-sfp can be installed on your local device using npm
+This fork distributes the CLI as `@gethrok/sfp`. Both `sfp` and `sfpowerscripts` remain available. Use Node.js 24 LTS.
 
+Download the tarball from the [fork's GitHub Releases](https://github.com/gethrok/sfp/releases). Install production dependencies from the extracted package so npm applies the fork's overrides and shrinkwrap:
+
+```sh
+install_dir="$HOME/.local/lib/sfp/39.8.1"
+mkdir -p "$install_dir" "$HOME/.local/bin"
+tar -xzf gethrok-sfp-39.8.1.tgz --strip-components=1 -C "$install_dir"
+npm --prefix "$install_dir" ci --omit=dev
+ln -sfn "$install_dir/bin/run" "$HOME/.local/bin/sfp"
+ln -sfn "$install_dir/bin/run" "$HOME/.local/bin/sfpowerscripts"
+"$HOME/.local/bin/sfp" --version
 ```
-npm i -g @flxbl-io/sfp
-```
 
+For GitHub Packages, configure `@gethrok:registry=https://npm.pkg.github.com` in your npm configuration and authenticate with a token that has read access to the package. Then download the same tarball with `npm pack @gethrok/sfp@39.8.1` and extract it as above. On Windows, run `node path/to/sfp/bin/run` from the extracted installation.
 
-#### Docker
+The release publishes `ghcr.io/gethrok/sfp:39.8.1` and `ghcr.io/gethrok/sfp-lite:39.8.1`. Pin an explicit version or image digest in CI. To roll back, reinstall the previous tarball or restore the previous image digest.
 
-Docker images for sfp are available at [GitHub Container Registry](https://github.com/flxbl-io/sfp/pkgs/container/sfp).
+### Build and verify locally
 
-We recommend using the sfp docker image to avoid breakages in your CI/CD pipelines due to updates in sfp
+Run from the repository root:
 
-#### Build Instructions
-To build sfp execute the following on the terminal:
-```
-cd <sfp directory> # Navigate to the checked out directory
-npm i
+```sh
+npm ci
 npm run build
+npm test -- --runInBand
+npm audit --omit=dev --audit-level=high
+npm run manifest
+mkdir -p dist
+npm pack --pack-destination dist
 ```
 
-To run unit tests
+The committed `npm-shrinkwrap.json` pins dependencies for both source builds and installed tarballs. With one release tarball in `dist/`, build the full and lite images from that same tarball:
 
-```
-npm run test
-```
-
-To debug and test plugin
-
-```
- cd packages/sfp-cli
- npm link
+```sh
+docker build -f dockerfiles/sfp.Dockerfile -t sfp:local .
+docker build -f dockerfiles/sfp-lite.Dockerfile -t sfp-lite:local .
+docker run --rm sfp:local sfp --version
+docker run --rm sfp-lite:local sfp --version
 ```
 
-...
-...
+### Publishing
 
-## Building and Testing sfp in Isolation
+Run the Release workflow on a branch to verify the package and both images. A pushed tag matching the version in `package.json`, such as `v39.8.1`, publishes the tested tarball to GitHub Packages, attaches it to the GitHub release, and signs the versioned images in GHCR. The workflow uses the fork's GitHub Actions token.
 
-To ensure consistent and reproducible builds and tests of sfp across different environments, you can leverage Docker to create an isolated container. Assuming you have a `Dockerfile` set up in the sfp package directory, follow these steps:
+### Scratch-org authentication
 
-1. Build the Docker image:
-
-   ```
-   docker build -t sfp .
-   ```
-
-   This command will build a Docker image tagged as `sfp` using the `Dockerfile` in the current directory.
-
-2. Run the Docker container:
-
-   ```
-   docker run -it --rm -v $(pwd):/usr/src/app sfp
-   ```
-
-   This command does the following:
-   - `-it`: Runs the container in interactive mode, allowing you to see the output and interact with the container if needed.
-   - `--rm`: Automatically removes the container when it exits.
-   - `-v $(pwd):/usr/src/app`: Mounts your current directory (the sfp package directory) to `/usr/src/app` inside the container. This allows you to work on the sfp package files locally while running the build and test processes inside the isolated container environment.
-   - `sfp`: Specifies the name of the Docker image to run.
-
-3. Inside the container, the `CMD` instruction defined in the `Dockerfile` will be executed, running sfp's tests and build process.
-
-4. The logs from both the test and build steps will be outputted to the console, allowing you to see the results and any potential issues.
-
-By running the tests and build process inside a Docker container, you ensure that sfp is built and tested in a consistent and isolated environment, regardless of the host machine's setup. This helps prevent issues related to different Node.js versions or system dependencies.
-
-If you want to run the tests and build separately or execute other npm scripts, you can override the default `CMD` instruction by specifying the command after the `docker run` command. For example:
-
-```
-docker run -it --rm -v $(pwd):/usr/src/app sfp npm test
-```
-
-This command will run only the `npm test` command inside the container.
-
-
-...
-
-To simplify building and testing the sfp package inside a Docker container, you can create aliases for the relevant commands. Open your shell configuration file (e.g., `~/.bashrc`, `~/.bash_profile`, or `~/.zshrc`) and add the following lines:
-
-```bash
-alias sfp-build="docker build -t sfp ."
-alias sfp-test="docker run -it --rm -v $(pwd):/usr/src/app sfp 'npm test'"
-alias sfp="docker run -it --rm -v $(pwd):/usr/src/app sfp './bin/run'"
-```
-
-Save the file and reload the shell configuration by running the appropriate command (e.g., `source ~/.bashrc`, `source ~/.bash_profile`, or `source ~/.zshrc`).
-
-Now, you can easily build the sfp package and run the tests inside a Docker container using the defined aliases:
-
-1. Build the sfp package:
-   ```
-   sfp-build
-   ```
-   This command will build the Docker image tagged as `sfp-package` using the `Dockerfile` in the current directory. The `--no-cache` flag ensures that the image is always built from scratch, blowing up the previous image if it exists.
-
-2. Run the sfp tests:
-   ```
-   sfp-test
-   ```
-   This command will execute the `npm test` command inside the sfp Docker container, running the tests in an isolated environment.
-
-By using these aliases, you can quickly build the sfp package and run the tests within a Docker container, ensuring a clean and isolated environment every time.
-
-
-
-...
+Pool and validation output contains org identifiers and ordinary URLs. For a fetched org, use the Salesforce CLI authorization already created in the job and pass its username or alias as the target org. For example, run `sf org open --target-org <username-or-alias>` from the same authorized environment. Configure credentials for separate jobs through your CI secret store.
 
 #### Maintainers
 

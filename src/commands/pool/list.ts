@@ -1,5 +1,4 @@
 
-import { AnyJson } from '@salesforce/ts-types';
 import poolListImpl from '../../core/scratchorg/pool/PoolListImpl';
 import ScratchOrg from '../../core/scratchorg/ScratchOrg';
 import SFPLogger, { LoggerLevel } from '@flxbl-io/sfp-logger';
@@ -15,7 +14,7 @@ Messages.importMessagesDirectory(__dirname);
 
 // Load the specific messages for this file. Messages from @salesforce/command, @salesforce/core,
 // or any library that is using the messages framework can also be loaded this way.
-const messages = Messages.loadMessages('@flxbl-io/sfp', 'scratchorg_poollist');
+const messages = Messages.loadMessages('@gethrok/sfp', 'scratchorg_poollist');
 
 export default class List extends SfpCommand {
     public static description = messages.getMessage('commandDescription');
@@ -61,12 +60,6 @@ export default class List extends SfpCommand {
 
         let result = (await listImpl.execute()) as ScratchOrg[];
 
-        if (!this.flags.mypool && result.length > 0) {
-            result.forEach((element) => {
-                delete element.password;
-            });
-        }
-
         let scratchOrgInuse = result.filter((element) => element.status === 'In use');
         let scratchOrgNotInuse = result.filter((element) => element.status === 'Available');
         let scratchOrgInProvision = result.filter((element) => element.status === 'Provisioning in progress');
@@ -102,11 +95,6 @@ export default class List extends SfpCommand {
                     }
                 }
 
-                if (this.flags.mypool) {
-                   // ux.table(result, {'tag':{}, 'orgId':{}, 'username':{}, 'password':{}, 'expiryDate':{}, 'status':{}, 'loginURL':{}});
-                } else {
-                    //ux.table(result, ['tag', 'orgId', 'username', 'expiryDate', 'status', 'loginURL']);
-                }
             } else {
                 SFPLogger.log(`No Scratch orgs available, time to create your pool.`, LoggerLevel.ERROR);
             }

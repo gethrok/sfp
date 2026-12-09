@@ -3,17 +3,15 @@ FROM ubuntu:24.04
 
 
 ARG GIT_COMMIT
-ARG NODE_MAJOR=22
-ARG SFP_VERSION
+ARG NODE_MAJOR=24
 
 LABEL org.opencontainers.image.description "sfp is a build system for modular development in Salesforce."
 LABEL org.opencontainers.image.licenses "MIT"
-LABEL org.opencontainers.image.url "https://github.com/flxbl-io/sfp"
-LABEL org.opencontainers.image.documentation "https://docs.flxbl.io/sfp"
+LABEL org.opencontainers.image.url "https://github.com/gethrok/sfp"
+LABEL org.opencontainers.image.documentation "https://github.com/gethrok/sfp#readme"
 LABEL org.opencontainers.image.revision $GIT_COMMIT
-LABEL org.opencontainers.image.vendor "Flxbl"
-LABEL org.opencontainers.image.source "https://github.com/flxbl-io/sfp"
-LABEL org.opencontainers.image.title "Flxbl sfp lite docker image - December 24"
+LABEL org.opencontainers.image.source "https://github.com/gethrok/sfp"
+LABEL org.opencontainers.image.title "sfp Community Edition Lite"
 
 
 ENV DEBIAN_FRONTEND=noninteractive
@@ -32,6 +30,7 @@ RUN apt-get update \
       zip \
       unzip \
       make \
+      python3 \
       g++ \
       tzdata \
       ca-certificates \
@@ -55,9 +54,14 @@ RUN mkdir -p /etc/apt/keyrings \
     && rm -rf /var/lib/apt/list/*    
 
 
-# Install sfp
-RUN npm install --global --omit=dev \
-    @flxbl-io/sfp@${SFP_VERSION} 
+COPY dist/*.tgz /tmp/sfp-release/
+RUN mkdir -p /opt/sfp \
+    && tar -xzf /tmp/sfp-release/*.tgz --strip-components=1 -C /opt/sfp \
+    && npm --prefix /opt/sfp ci --omit=dev --no-audit \
+    && ln -s /opt/sfp/bin/run /usr/local/bin/sfp \
+    && ln -s /opt/sfp/bin/run /usr/local/bin/sfpowerscripts \
+    && rm -rf /tmp/sfp-release \
+    && npm cache clean --force
 
 WORKDIR /root
 

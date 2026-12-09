@@ -1,35 +1,48 @@
-# Unique name for this workflow
-name: Validate PR and Run Tests
+name: Verify CLI
 
-# Definition when the workflow should run
 on:
-    workflow_dispatch:
-    pull_request:
-        types: [opened, synchronize, reopened]
-        branches:
-            - main
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+  workflow_call:
 
-# Jobs to be executed
+permissions:
+  contents: read
+
 jobs:
-    validate:
-        runs-on: ubuntu-latest
-        steps:
-          - uses: actions/checkout@v3
-          - name: Use Node.js
-            uses: actions/setup-node@v3
-            with:
-              node-version: '20'
-              registry-url: 'https://registry.npmjs.org'
-
-          - name: 'Install Dependencies'
-            run: npm i         
-
-          - run: npm run build
-          - run: npm run test -- --colors
-
-          - name: Upload coverage reports to Codecov
-            uses: codecov/codecov-action@v3
-            env:
-             CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
-
-
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version-file: .nvmrc
+      - run: npm ci
+      - run: npm run build
+      - run: npm test -- --runInBand
+      - run: npm audit --omit=dev --audit-level=high
+      - name: Pack and smoke-test the CLI
+        run: |
+          npm run manifest
+          mkdir -p dist
+          npm pack --pack-destination dist
+          smoke_dir=$(mktemp -d)
+          tar -xzf dist/*.tgz --strip-components=1 -C "$smoke_dir"
+          npm --prefix "$smoke_dir" ci --omit=dev
+          npm --prefix "$smoke_dir" audit --omit=dev --audit-level=high
+          ln -s "$smoke_dir/bin/run" "$smoke_dir/sfp"
+          ln -s "$smoke_dir/bin/run" "$smoke_dir/sfpowerscripts"
+          "$smoke_dir/sfp" --version
+          "$smoke_dir/sfp" build --help
+          "$smoke_dir/sfp" pool fetch --help
+          "$smoke_dir/sfp" profile reconcile --help
+          "$smoke_dir/sfpowerscripts" --version
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: sfp-cli
+          path: dist/*.tgz
+          if-no-files-found: error

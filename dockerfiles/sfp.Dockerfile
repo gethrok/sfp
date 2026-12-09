@@ -5,17 +5,15 @@ ARG SF_CLI_VERSION=2.100.4
 ARG BROWSERFORCE_VERSION=5.0.0
 ARG SFDMU_VERSION=4.38.0
 ARG GIT_COMMIT
-ARG NODE_MAJOR=22
-ARG SFP_VERSION
+ARG NODE_MAJOR=24
 
 LABEL org.opencontainers.image.description "sfp is a build system for modular development in Salesforce."
 LABEL org.opencontainers.image.licenses "MIT"
-LABEL org.opencontainers.image.url "https://github.com/flxbl-io/sfp"
-LABEL org.opencontainers.image.documentation "https://docs.flxbl.io/sfp"
+LABEL org.opencontainers.image.url "https://github.com/gethrok/sfp"
+LABEL org.opencontainers.image.documentation "https://github.com/gethrok/sfp#readme"
 LABEL org.opencontainers.image.revision $GIT_COMMIT
-LABEL org.opencontainers.image.vendor "Flxbl"
-LABEL org.opencontainers.image.source "https://github.com/flxbl-io/sfp"
-LABEL org.opencontainers.image.title "Flxbl sfp docker image - December 24"
+LABEL org.opencontainers.image.source "https://github.com/gethrok/sfp"
+LABEL org.opencontainers.image.title "sfp Community Edition"
 
 
 ENV DEBIAN_FRONTEND=noninteractive
@@ -66,7 +64,7 @@ RUN ln -snf /usr/share/zoneinfo/$TZ /etc/localtime && echo $TZ > /etc/timezone
 RUN apt-get update && \
     apt-get upgrade -y && \
     apt-get -y install --no-install-recommends \
-      make \
+      make python3 \
       ca-certificates \
       gcc-14 g++-14 \
       gnupg \
@@ -78,7 +76,7 @@ RUN apt-get update && \
     && update-alternatives --install /usr/bin/gcc gcc /usr/bin/gcc-14 100 \
        --slave /usr/bin/g++ g++ /usr/bin/g++-14 \
        --slave /usr/bin/gcov gcov /usr/bin/gcov-14 \
-    && ln -s /usr/bin/gcc /usr/bin/cc \
+    && update-alternatives --install /usr/bin/cc cc /usr/bin/gcc 100 \
     && apt-get autoremove --assume-yes \
     && apt-get clean --assume-yes \
     && rm -rf /var/lib/apt/lists/* 
@@ -87,10 +85,10 @@ RUN apt-get update && \
 RUN npm install --global yarn --omit-dev \
     && npm cache clean --force
 
-# Install SF cli and sfpowerscripts
+# Install Salesforce CLI
+
 RUN npm install --global --omit=dev \
     @salesforce/cli@${SF_CLI_VERSION} \
-    @flxbl-io/sfp@${SFP_VERSION} \
     && npm cache clean --force
 
 
@@ -112,7 +110,7 @@ ENV XDG_DATA_HOME=/sf_plugins/.local/share \
 RUN mkdir -p $XDG_DATA_HOME && \
     mkdir -p $XDG_CONFIG_HOME && \
     mkdir -p $XDG_CACHE_HOME && \
-    chmod -R 777 sf_plugins && \
+    chmod -R 777 /sf_plugins && \
     export JAVA_HOME && \
     export XDG_DATA_HOME && \
     export XDG_CONFIG_HOME && \
@@ -135,6 +133,15 @@ ENV SF_USE_PROGRESS_BAR=false
 ENV SF_DNS_TIMEOUT=60000
 ENV SF_SKIP_VERSION_CHECK=true
 ENV SF_SKIP_NEW_VERSION_CHECK=true
+
+COPY dist/*.tgz /tmp/sfp-release/
+RUN mkdir -p /opt/sfp \
+    && tar -xzf /tmp/sfp-release/*.tgz --strip-components=1 -C /opt/sfp \
+    && npm --prefix /opt/sfp ci --omit=dev --no-audit \
+    && ln -s /opt/sfp/bin/run /usr/local/bin/sfp \
+    && ln -s /opt/sfp/bin/run /usr/local/bin/sfpowerscripts \
+    && rm -rf /tmp/sfp-release \
+    && npm cache clean --force
 
 WORKDIR /root
 

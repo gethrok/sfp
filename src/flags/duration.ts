@@ -9,7 +9,7 @@ import { Messages } from '@salesforce/core';
 import { Duration } from '@salesforce/kit';
 
 Messages.importMessagesDirectory(__dirname);
-const messages = Messages.loadMessages('@flxbl-io/sfp', 'core-messages');
+const messages = Messages.loadMessages('@gethrok/sfp', 'core-messages');
 
 type DurationUnit = Lowercase<keyof typeof Duration.Unit>;
 

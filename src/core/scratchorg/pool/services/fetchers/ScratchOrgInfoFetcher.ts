@@ -39,17 +39,15 @@ export default class ScratchOrgInfoFetcher {
         );
     }
 
-    public async getScratchOrgsByTag(tag: string, isMyPool: boolean, unAssigned: boolean) {
+    public async getScratchOrgsByTag(tag: string, isMyPool: boolean, unAssigned: boolean, includeCredentials = false) {
         let hubConn = this.hubOrg.getConnection();
 
         return retry(
             async (bail) => {
-                let query;
-
-                if (tag)
-                    query = `SELECT Pooltag__c, Id, CreatedDate, ScratchOrg, ExpirationDate, SignupUsername, SignupEmail, Password__c, Allocation_status__c, LoginUrl, SfdxAuthUrl__c FROM ScratchOrgInfo WHERE Pooltag__c = '${tag}' AND Status = 'Active' `;
-                else
-                    query = `SELECT Pooltag__c, Id, CreatedDate, ScratchOrg, ExpirationDate, SignupUsername, SignupEmail, Password__c, Allocation_status__c, LoginUrl, SfdxAuthUrl__c FROM ScratchOrgInfo WHERE Pooltag__c != null AND Status = 'Active' `;
+                const fields = 'Pooltag__c, Id, CreatedDate, ScratchOrg, ExpirationDate, SignupUsername, SignupEmail, Allocation_status__c, LoginUrl';
+                const credentials = includeCredentials ? ', Password__c, SfdxAuthUrl__c' : '';
+                const poolFilter = tag ? `Pooltag__c = '${tag}'` : 'Pooltag__c != null';
+                let query = `SELECT ${fields}${credentials} FROM ScratchOrgInfo WHERE ${poolFilter} AND Status = 'Active' `;
 
                 if (isMyPool) {
                     query = query + ` AND createdby.username = '${this.hubOrg.getUsername()}' `;
@@ -104,10 +102,9 @@ export default class ScratchOrgInfoFetcher {
 
         return retry(
             async (bail) => {
-                let query = `SELECT Id, CreatedDate, ScratchOrg, ExpirationDate, SignupUsername, SignupEmail, Password__c, Allocation_status__c, LoginUrl FROM ScratchOrgInfo WHERE Pooltag__c = '${tag}' AND Status = 'Active' `;
+                let query = `SELECT Id, CreatedDate, ScratchOrg, ExpirationDate, SignupUsername, SignupEmail, Allocation_status__c, LoginUrl FROM ScratchOrgInfo WHERE Pooltag__c = '${tag}' AND Status = 'Active' `;
                 SFPLogger.log('QUERY:' + query, LoggerLevel.TRACE);
                 const results = (await hubConn.query(query)) as any;
-                SFPLogger.log('RESULT:' + JSON.stringify(results), LoggerLevel.TRACE);
                 return results.totalSize;
             },
             { retries: 3, minTimeout: 3000 }
@@ -119,7 +116,7 @@ export default class ScratchOrgInfoFetcher {
 
         return retry(
             async (bail) => {
-                let query = `SELECT Id, CreatedDate, ScratchOrg, ExpirationDate, SignupUsername, SignupEmail, Password__c, Allocation_status__c, LoginUrl FROM ScratchOrgInfo WHERE Pooltag__c = '${tag}' AND Status = 'Active' `;
+                let query = `SELECT Id, CreatedDate, ScratchOrg, ExpirationDate, SignupUsername, SignupEmail, Allocation_status__c, LoginUrl FROM ScratchOrgInfo WHERE Pooltag__c = '${tag}' AND Status = 'Active' `;
                 SFPLogger.log('QUERY:' + query, LoggerLevel.TRACE);
                 const results = (await hubConn.query(query)) as any;
                 return results.totalSize;

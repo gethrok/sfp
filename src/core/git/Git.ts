@@ -1,5 +1,5 @@
 import SFPLogger, { Logger, LoggerLevel } from '@flxbl-io/sfp-logger';
-import simplegit, { SimpleGit } from 'simple-git';
+import { simpleGit as simplegit, SimpleGit } from 'simple-git';
 import fs = require('fs-extra');
 import path = require('path');
 import ignore from 'ignore';

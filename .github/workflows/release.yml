@@ -1,183 +1,99 @@
-# This pipeline builds the sfp cli plugin
-# Needs following secrets
-# NPM_TOKEN :  Token to npm.js for dx@scale scope
-# DOCKER_USERNAME : Token to username for ghcr.io for publishing docker
-# DOCKER_SECRET: Password/Token for ghcr.io for publishing docker
-#
-# Needs the following env vars
-# The repo name (for docker registry) has to be set in each job due to a limitiation with github actions
-# as global vars (non secrets) cant be passed down to other jobs
-
-
-name: 'Release'
+name: Release
 
 on:
-   push:
-    branches:
-      - main
-      - feat/docker-test
-    paths-ignore:
-      - 'docs/**'
-      - '**.md'
-      - 'decision records/**'
-      - 'demoreel/**'
-      - 'prerequisites/**'
+  push:
+    tags: ['v*']
+  workflow_dispatch:
 
-   workflow_dispatch:
+permissions:
+  contents: read
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
+jobs:
+  verify:
+    uses: ./.github/workflows/review.yml
 
-# Merge to Develop, create builds   
-jobs: 
-  release-please:
-    outputs:
-      continue: ${{ steps.release.outputs.releases_created }}
-      released_version: ${{ steps.release.outputs.major || steps.release.outputs.minor || steps.release.outputs.patch }}
+  release:
+    needs: verify
+    runs-on: ubuntu-latest
     permissions:
       contents: write
       packages: write
-      pull-requests: write
-      repository-projects: write
-    runs-on: ubuntu-latest
+      id-token: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          fetch-depth: 0
-      - uses: actions/setup-node@v4
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
-          node-version: 20
-          token: ${{ secrets.NPM_TOKEN }}
-          registry-url: 'https://registry.npmjs.org'
-
-      - uses: google-github-actions/release-please-action@v4
-        id: release
+          node-version-file: .nvmrc
+          registry-url: https://npm.pkg.github.com
+          scope: '@gethrok'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          token: ${{ secrets.GHA_TOKEN }}
-          config-file: release-please-config.json
-      - run: |
-          npm i
-          npm run build
-          npm publish --tag next
-        name: Publish packages
+          name: sfp-cli
+          path: dist
+      - name: Set release version and image names
+        run: |
+          version=$(node -p "require('./package.json').version")
+          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "Release tag must match v$version" >&2
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
+      - name: Build and verify full and lite images
+        run: |
+          for variant in sfp sfp-lite; do
+            image="$IMAGE"
+            if [[ "$variant" == sfp-lite ]]; then
+              image="$image-lite"
+            fi
+            docker build --file "dockerfiles/$variant.Dockerfile" \
+              --build-arg "GIT_COMMIT=$GITHUB_SHA" --tag "$image:$VERSION" .
+            docker run --rm "$image:$VERSION" sfp --version
+            docker run --rm "$image:$VERSION" sfp build --help
+            docker run --rm "$image:$VERSION" sfpowerscripts --version
+          done
+          docker run --rm "$IMAGE:$VERSION" sf --version
+          docker run --rm "$IMAGE:$VERSION" sf sfdmu run --help
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        if: github.ref_type == 'tag'
+      - name: Publish and sign versioned images
+        if: github.ref_type == 'tag'
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-        if: ${{ steps.release.outputs.releases_created == 'true'}}
-
-
- # On successfull creation of packages,(or even if lerna skips), create docker image
-  build-docker:
-    name: 'build docker image'
-    uses: ./.github/workflows/sfp-build-docker.yml
-    if: ${{ needs.release-please.outputs.continue == 'true' || github.event_name == 'workflow_dispatch' }}
-    with:
-      job-environment: 'build-docker'
-      suffix-tag: ${{ github.run_id }}
-      repo: 'flxbl-io'
-      image: 'sfp-rc'
-    secrets:
-      username: ${{ secrets.DOCKER_USERNAME }}
-      token: ${{ secrets.GITHUB_TOKEN }}
-    needs: 
-      - release-please
-  
-  build-docker-lite:
-    name: 'build sfp lite docker image'
-    uses: ./.github/workflows/sfp-build-docker.yml
-    if: ${{ needs.release-please.outputs.continue == 'true' || github.event_name == 'workflow_dispatch' }}
-    with:
-      job-environment: 'build-docker'
-      suffix-tag: ${{ github.run_id }}
-      repo: 'flxbl-io'
-      dockerFileName: 'sfp-lite'
-      image: 'sfp-lite-rc'
-    secrets:
-      username: ${{ secrets.DOCKER_USERNAME }}
-      token: ${{ secrets.GITHUB_TOKEN }}
-    needs: 
-      - release-please
-
- #Promotion Stages
-
-
-  sfp-beta:
-    name: 'sfp beta'
-    uses: ./.github/workflows/promotePackage.yml
-    if: ${{ needs.release-please.outputs.continue == 'true' || github.event_name == 'workflow_dispatch' }}
-    with:
-      version: 'beta'
-      pathToPackageJson: 'package.json'
-      environment: sfp-beta
-    secrets:
-      npm-token: ${{ secrets.NPM_TOKEN }}
-    needs: 
-      - release-please
-  
-  beta-docker:
-    name: 'promote docker to beta'
-    uses: ./.github/workflows/sfp-promote-docker.yml
-    with:
-      job-environment: 'sfp-beta-docker'
-      repo: 'flxbl-io'
-      new-tag: beta   
-      image: 'sfp-lite-rc' 
-    secrets:
-      username: ${{ secrets.DOCKER_USERNAME }}
-      token: ${{ secrets.GITHUB_TOKEN }}
-    needs: [ build-docker ]
-
-  beta-docker-lite:
-    name: 'promote docker light to beta'
-    uses: ./.github/workflows/sfp-promote-docker.yml
-    with:
-      job-environment: 'sfp-beta-docker'
-      repo: 'flxbl-io'
-      new-tag: beta   
-      image: 'sfp-rc'  
-    secrets:
-      username: ${{ secrets.DOCKER_USERNAME }}
-      token: ${{ secrets.GITHUB_TOKEN }}
-    needs: [ build-docker-lite ]
- 
- 
-
-
-  sfp-prod:
-    name: 'sfp prod'
-    uses: ./.github/workflows/promotePackage.yml
-    if: ${{ needs.release-please.outputs.continue == 'true' || github.event_name == 'workflow_dispatch' }}
-    with:
-      version: 'latest'
-      pathToPackageJson: 'package.json'
-      environment: sfp-prod
-    secrets:
-      npm-token: ${{ secrets.NPM_TOKEN }}
-    needs: 
-      - release-please
-  
-  prod-docker:
-    name: 'copy rc docker to prod'
-    uses: ./.github/workflows/sfp-copy-docker.yml
-    with:
-      job-environment: 'sfp-prod-docker'
-    secrets:
-      username: ${{ secrets.DOCKER_USERNAME }}
-      token: ${{ secrets.GITHUB_TOKEN }}
-      signing_secret: ${{ secrets.SIGNING_SECRET }}
-      cosign_password:  ${{ secrets.COSIGN_PASSWORD }}
-    needs: [ build-docker ]
-
-  prod-docker-lite:
-    name: 'copy rc lite docker to prod'
-    uses: ./.github/workflows/sfp-copy-docker.yml
-    with:
-      job-environment: 'sfp-prod-docker'
-      image: sfp-lite-rc
-      image-as: sfp-lite
-    secrets:
-      username: ${{ secrets.DOCKER_USERNAME }}
-      token: ${{ secrets.GITHUB_TOKEN }}
-      signing_secret: ${{ secrets.SIGNING_SECRET }}
-      cosign_password:  ${{ secrets.COSIGN_PASSWORD }}
-    needs: [ build-docker-lite ]
-
-
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          for image in "$IMAGE" "$IMAGE-lite"; do
+            docker push "$image:$VERSION"
+            digest=$(docker image inspect --format '{{index .RepoDigests 0}}' "$image:$VERSION")
+            cosign sign --yes "$digest"
+          done
+      - name: Publish the tested npm package
+        if: github.ref_type == 'tag'
+        env:
+          NODE_AUTH_TOKEN: ${{ github.token }}
+        run: |
+          tarball=$(find dist -maxdepth 1 -name '*.tgz' -print)
+          package=$(node -p "require('./package.json').name")
+          local_integrity="sha512-$(openssl dgst -sha512 -binary "$tarball" | openssl base64 -A)"
+          published_integrity=$(npm view "$package@$VERSION" dist.integrity || true)
+          if [[ -z "$published_integrity" ]]; then
+            npm publish "$tarball"
+          elif [[ "$published_integrity" != "$local_integrity" ]]; then
+            echo "Published npm package differs from the tested tarball" >&2
+            exit 1
+          fi
+      - name: Attach the tarball to a GitHub release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --generate-notes
+          fi
+          gh release upload "$GITHUB_REF_NAME" dist/*.tgz --clobber

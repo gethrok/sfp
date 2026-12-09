@@ -2,7 +2,7 @@ import { Logger } from '@flxbl-io/sfp-logger';
 import fs from 'fs-extra';
 import path from 'path';
 import Git from '../../../src/core/git/Git';
-import simplegit from 'simple-git';
+import { simpleGit as simplegit } from 'simple-git';
 
 describe('Git Integration Tests', () => {
     let originalCwd: string;
