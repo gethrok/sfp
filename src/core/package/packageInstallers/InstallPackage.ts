@@ -351,14 +351,18 @@ export abstract class InstallPackage {
     private async executePreDeployers() {
         SFPLogger.log(`Executing Pre Deployers`, LoggerLevel.INFO, this.logger);
 
-        const componentSet = ComponentSet.fromSource(this.getDeploymentComponentDirectory());
+        const directory = this.getDeploymentComponentDirectory();
+        const componentSet = ComponentSet.fromSource(directory);
+        if (isAliasMergeMode(this.packageDescriptor.aliasfy)) {
+            this.sfpPackage = Object.assign(new SfpPackage(), this.sfpPackage);
+        }
 
         let analyzers = AnalyzerRegistry.getAnalyzers();
         for (const analyzer of analyzers) {
             if(await analyzer.isEnabled(this.sfpPackage, this.logger)) 
             {
               SFPLogger.log(`Executing ${COLOR_KEY_MESSAGE(analyzer.getName())}`, LoggerLevel.INFO, this.logger);
-              this.sfpPackage = await analyzer.analyze(this.sfpPackage,componentSet, this.logger);
+              this.sfpPackage = await analyzer.analyze(this.sfpPackage, componentSet, this.logger, directory);
             }
             else
             {

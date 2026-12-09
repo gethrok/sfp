@@ -14,37 +14,30 @@ export default class FHTAnalyser implements PackageAnalyzer {
 
     
 
-    public async analyze(sfpPackage: SfpPackage, componentSet:ComponentSet, logger:Logger): Promise<SfpPackage> {
+    public async analyze(
+        sfpPackage: SfpPackage,
+        componentSet: ComponentSet,
+        logger: Logger,
+        packageDirectory?: string
+    ): Promise<SfpPackage> {
+        let fhtFields: Record<string, string[]> = {};
         try {
-
-            let fhtFields: { [key: string]: Array<string> } = {};
-
-            //read the yaml
-            let fhtYamlPath = path.join(
-                sfpPackage.workingDirectory,
-                sfpPackage.projectDirectory,
-                sfpPackage.packageDirectory,
-                '/postDeploy/history-tracking.yml'
+            const directory = packageDirectory ?? path.join(
+                sfpPackage.workingDirectory || sfpPackage.projectDirectory || '',
+                sfpPackage.packageDirectory
             );
+            const yamlPath = path.join(directory, 'postDeploy', 'history-tracking.yml');
+            const configuredFields = fs.existsSync(yamlPath)
+                ? (yaml.load(fs.readFileSync(yamlPath, 'utf8')) ?? {}) as Record<string, string[]>
+                : {};
 
-            //read components mentioned in yaml
-            if (fs.existsSync(fhtYamlPath)) {
-                //convert yaml to json
-                fhtFields = yaml.load(fs.readFileSync(fhtYamlPath, { encoding: 'utf-8' })) as {[key: string]: string[]};
-            }
-
-
-            //filter the components in the package
-            fhtFields = await this.addFieldsFromComponentSet(fhtFields, componentSet);
-
-            if (Object.keys(fhtFields).length>0) {
-                sfpPackage['isFHTFieldFound'] = true;
-                sfpPackage['fhtFields'] = fhtFields;
-            }
+            fhtFields = await this.addFieldsFromComponentSet(configuredFields, componentSet);
         } catch (error) {
-            //Ignore error for now
-            SFPLogger.log(`Unable to process Field History Tracking due to ${error.message}`,LoggerLevel.TRACE,logger);
+            SFPLogger.log(`Unable to process Field History Tracking due to ${error.message}`, LoggerLevel.TRACE, logger);
         }
+
+        sfpPackage['isFHTFieldFound'] = Object.keys(fhtFields).length > 0;
+        sfpPackage['fhtFields'] = fhtFields;
         return sfpPackage;
     }
 

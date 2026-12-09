@@ -34,6 +34,12 @@ class TestInstaller extends InstallSourcePackageImpl {
         const options = await this.generateDeploymentOptions('60', true, false, 'user@example.com', '63.0');
         return options.specifiedTests;
     }
+
+    async analyzeSelectedAlias(sfpPackage: SfpPackage): Promise<SfpPackage> {
+        await this.selectPackageDirectory(sfpPackage);
+        await this['executePreDeployers']();
+        return this.sfpPackage;
+    }
 }
 
 describe('aliasfy merge mode', () => {
@@ -129,6 +135,53 @@ describe('aliasfy merge mode', () => {
         expect(await installer(read, 'prod').selectDeploymentTests(read)).toBe('SharedTest');
         expect((await installer(read, 'uat').selectDeploymentTests(read)).split(',').sort())
             .toEqual(['SharedTest', 'UatTest']);
+    });
+
+    it('isolates tracking results and reads YAML from the selected merged alias', async () => {
+        writeProject({ mergeMode: true });
+        addPermission('default', 'Shared', 'Shared label');
+        const history = 'postDeploy/history-tracking.yml';
+        const feed = 'postDeploy/feed-tracking.yml';
+        fs.outputFileSync(path.join(packagePath, history), 'Account: [RootHistory__c]');
+        fs.outputFileSync(path.join(packagePath, feed), 'Account: [RootFeed__c]');
+        fs.outputFileSync(path.join(packagePath, 'default', history), 'Account: [SharedHistory__c]');
+        fs.outputFileSync(path.join(packagePath, 'uat', history), 'Account: [UatHistory__c]');
+        fs.outputFileSync(path.join(packagePath, 'uat', feed), 'Account: [UatFeed__c]');
+        fs.outputFileSync(path.join(packagePath, 'empty', history), '');
+        fs.outputFileSync(path.join(packagePath, 'invalid', history), '[');
+        fs.outputFileSync(path.join(packagePath, 'invalid', feed), '[');
+        fs.ensureDirSync(path.join(packagePath, 'prod'));
+
+        const built = await SfpPackageBuilder.buildPackageFromProjectDirectory(logger, project, packageName);
+        built.sourceDir = built.workingDirectory;
+        const packageTracking = {
+            isFHTFieldFound: true,
+            fhtFields: { Account: ['RootHistory__c'] },
+            isFTFieldFound: true,
+            ftFields: { Account: ['RootFeed__c'] },
+        };
+        expect(built).toMatchObject(packageTracking);
+
+        expect(await installer(built, 'uat').analyzeSelectedAlias(built)).toMatchObject({
+            isFHTFieldFound: true,
+            fhtFields: { Account: ['UatHistory__c'] },
+            isFTFieldFound: true,
+            ftFields: { Account: ['UatFeed__c'] },
+        });
+        expect(await installer(built, 'prod').analyzeSelectedAlias(built)).toMatchObject({
+            isFHTFieldFound: true,
+            fhtFields: { Account: ['SharedHistory__c'] },
+            isFTFieldFound: false,
+            ftFields: {},
+        });
+        for (const alias of ['empty', 'invalid']) {
+            const analyzed = await installer(built, alias).analyzeSelectedAlias(built);
+            expect(analyzed['isFHTFieldFound']).toBe(false);
+            expect(analyzed['fhtFields']).toEqual({});
+            expect(analyzed['isFTFieldFound']).toBe(false);
+            expect(analyzed['ftFields']).toEqual({});
+        }
+        expect(built).toMatchObject(packageTracking);
     });
 
     it('preserves ordinary aliasfy without merging and limits its fallback to sandboxes', async () => {

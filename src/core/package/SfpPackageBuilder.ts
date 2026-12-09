@@ -130,7 +130,9 @@ export default class SfpPackageBuilder {
             //Run through all analyzers
             let analyzers = AnalyzerRegistry.getAnalyzers();
             for (const analyzer of analyzers) {
-                if (analyzer.isEnabled(sfpPackage, logger)) sfpPackage = await analyzer.analyze(sfpPackage,componentSet, logger);
+                if (await analyzer.isEnabled(sfpPackage, logger)) {
+                    sfpPackage = await analyzer.analyze(sfpPackage, componentSet, logger, sfpPackage.resolvedPackageDirectory);
+                }
             }
         }
 

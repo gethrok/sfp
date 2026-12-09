@@ -138,6 +138,8 @@ Inheritance applies to individual files, including files in a multi-file compone
 
 Pool preparation skips merge-mode packages without a top-level `default/` directory. They can still be built and installed into an org with a matching alias.
 
+For field history and feed tracking, put `postDeploy/history-tracking.yml` and `postDeploy/feed-tracking.yml` under `default/` for shared settings or under an alias folder for an override. During installation, sfp reads those files from the selected folder in the artifact.
+
 Use the updated CLI for both build and deployment. The existing `"aliasfy": true` setting keeps its sandbox-only fallback behavior.
 
 #### Maintainers

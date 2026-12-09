@@ -12,37 +12,30 @@ export default class FTAnalyser implements PackageAnalyzer {
         return "Feed Tracking Analyzer";
     }
 
-    public async analyze(sfpPackage: SfpPackage, componentSet:ComponentSet, logger:Logger): Promise<SfpPackage> {
+    public async analyze(
+        sfpPackage: SfpPackage,
+        componentSet: ComponentSet,
+        logger: Logger,
+        packageDirectory?: string
+    ): Promise<SfpPackage> {
+        let ftFields: Record<string, string[]> = {};
         try {
-
-            let ftFields: { [key: string]: Array<string> } = {};
-
-            //read the yaml
-            let ftYamlPath = path.join(
-                sfpPackage.workingDirectory,
-                sfpPackage.projectDirectory,
-                sfpPackage.packageDirectory,
-                '/postDeploy/feed-tracking.yml'
+            const directory = packageDirectory ?? path.join(
+                sfpPackage.workingDirectory || sfpPackage.projectDirectory || '',
+                sfpPackage.packageDirectory
             );
+            const yamlPath = path.join(directory, 'postDeploy', 'feed-tracking.yml');
+            const configuredFields = fs.existsSync(yamlPath)
+                ? (yaml.load(fs.readFileSync(yamlPath, 'utf8')) ?? {}) as Record<string, string[]>
+                : {};
 
-            //read components mentioned in yaml
-            if (fs.existsSync(ftYamlPath)) {
-                //convert yaml to json
-                ftFields = yaml.load(fs.readFileSync(ftYamlPath, { encoding: 'utf-8' })) as {[key: string]: string[]};
-            }
-
-
-            //filter the components in the package
-            ftFields = await this.addFieldsFromComponentSet(ftFields, componentSet);
-
-            if (Object.keys(ftFields).length>0) {
-                sfpPackage['isFTFieldFound'] = true;
-                sfpPackage['ftFields'] = ftFields;
-            }
+            ftFields = await this.addFieldsFromComponentSet(configuredFields, componentSet);
         } catch (error) {
-            //Ignore error for now
-            SFPLogger.log(`Unable to process Feed Tracking due to ${error.message}`,LoggerLevel.TRACE,logger);
+            SFPLogger.log(`Unable to process Feed Tracking due to ${error.message}`, LoggerLevel.TRACE, logger);
         }
+
+        sfpPackage['isFTFieldFound'] = Object.keys(ftFields).length > 0;
+        sfpPackage['ftFields'] = ftFields;
         return sfpPackage;
     }
 
