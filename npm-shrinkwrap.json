@@ -1,12 +1,12 @@
 {
     "name": "@gethrok/sfp",
-    "version": "39.8.1",
+    "version": "39.9.0",
     "lockfileVersion": 3,
     "requires": true,
     "packages": {
         "": {
             "name": "@gethrok/sfp",
-            "version": "39.8.1",
+            "version": "39.9.0",
             "license": "MIT",
             "dependencies": {
                 "@apexdevtools/apex-parser": "^5.3.0",
