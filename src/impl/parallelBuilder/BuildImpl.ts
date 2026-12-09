@@ -22,9 +22,9 @@ import { COLOR_KEY_MESSAGE } from "@flxbl-io/sfp-logger";
 import { COLOR_HEADER } from "@flxbl-io/sfp-logger";
 import { COLOR_ERROR } from "@flxbl-io/sfp-logger";
 import SfpPackage, {
-	isAliasMergeMode,
 	PackageType,
 } from "../../core/package/SfpPackage";
+import isPackageEligibleForPrepare from "../../core/package/isPackageEligibleForPrepare";
 import SfpPackageBuilder from "../../core/package/SfpPackageBuilder";
 import getFormattedTime from "../../core/utils/GetFormattedTime";
 import {
@@ -372,6 +372,13 @@ export default class BuildImpl {
 					buildCollections
 						.listPackagesInCollection(pkg)
 						.forEach((packageInCollection) => {
+							if (
+								this.props.currentStage === Stage.PREPARE &&
+								!isPackageEligibleForPrepare(
+									ProjectConfig.getPackageDescriptorFromConfig(packageInCollection, this.projectConfig),
+									projectDirectory,
+								)
+							) return;
 							if (!packagesToBeBuilt.has(packageInCollection)) {
 								packagesToBeBuilt.set(packageInCollection, {
 									reason: "Part of a build collection",
@@ -422,15 +429,9 @@ export default class BuildImpl {
 			});
 		}
 
-		// Standard aliasified source packages have no common metadata for the pool.
-		packageDescriptors = packageDescriptors.filter((pkg) => {
-			return !(
-				this.props.currentStage === "prepare" &&
-				pkg.aliasfy &&
-				!isAliasMergeMode(pkg.aliasfy) &&
-				pkg.type !== PackageType.Data
-			);
-		});
+		if (this.props.currentStage === Stage.PREPARE) {
+			packageDescriptors = packageDescriptors.filter((pkg) => isPackageEligibleForPrepare(pkg, projectDirectory));
+		}
 
 		for (const pkg of packageDescriptors) {
 			if (pkg.package && pkg.versionNumber) sfdxpackages.push(pkg["package"]);

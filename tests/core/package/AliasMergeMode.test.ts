@@ -1,7 +1,7 @@
 import * as fs from 'fs-extra';
 import os from 'node:os';
 import path from 'node:path';
-import SFPLogger, { VoidLogger } from '@flxbl-io/sfp-logger';
+import SFPLogger, { LoggerLevel, VoidLogger } from '@flxbl-io/sfp-logger';
 import ArtifactFetcher from '../../../src/core/artifacts/ArtifactFetcher';
 import ArtifactGenerator from '../../../src/core/artifacts/generators/ArtifactGenerator';
 import GeneratePackageChangelog from '../../../src/core/changelog/GeneratePackageChangelog';
@@ -9,12 +9,16 @@ import { DeploymentType } from '../../../src/core/deployers/DeploymentExecutor';
 import OrgDetailsFetcher, { OrgDetails } from '../../../src/core/org/OrgDetailsFetcher';
 import SFPOrg from '../../../src/core/org/SFPOrg';
 import SfpPackage from '../../../src/core/package/SfpPackage';
+import PackageDiffImpl from '../../../src/core/package/diff/PackageDiffImpl';
 import SfpPackageBuilder from '../../../src/core/package/SfpPackageBuilder';
 import { SfpPackageInstallationOptions } from '../../../src/core/package/packageInstallers/InstallPackage';
 import InstallSourcePackageImpl from '../../../src/core/package/packageInstallers/InstallSourcePackageImpl';
 import ProjectConfig from '../../../src/core/project/ProjectConfig';
+import { PoolConfig } from '../../../src/core/scratchorg/pool/PoolConfig';
+import DeployImpl, { DeploymentMode } from '../../../src/impl/deploy/DeployImpl';
 import ImpactedPackagesResolver from '../../../src/impl/impact/ImpactedPackagesResolver';
 import BuildImpl from '../../../src/impl/parallelBuilder/BuildImpl';
+import PrepareImpl from '../../../src/impl/prepare/PrepareImpl';
 import { Stage } from '../../../src/impl/Stage';
 import ProjectValidation from '../../../src/ProjectValidation';
 
@@ -143,6 +147,27 @@ describe('aliasfy merge mode', () => {
         await expect(installer(built, 'other').selectPackageDirectory(built)).rejects.toThrow('does not have an alias');
     });
 
+    it('overrides one LWC bundle file and inherits its other files', async () => {
+        writeProject({ mergeMode: true });
+        const bundle = 'main/default/lwc/customerWidget';
+        const html = '<template>Shared</template>';
+        const metadata = '<LightningComponentBundle xmlns="http://soap.sforce.com/2006/04/metadata">' +
+            '<apiVersion>63.0</apiVersion><isExposed>false</isExposed></LightningComponentBundle>';
+        const defaultJavaScript = "import { LightningElement } from 'lwc'; export default class CustomerWidget extends LightningElement {}";
+        const prodJavaScript = defaultJavaScript.replace('{}', '{ title = "Production"; }');
+
+        fs.outputFileSync(path.join(packagePath, 'default', bundle, 'customerWidget.js'), defaultJavaScript);
+        fs.outputFileSync(path.join(packagePath, 'default', bundle, 'customerWidget.html'), html);
+        fs.outputFileSync(path.join(packagePath, 'default', bundle, 'customerWidget.js-meta.xml'), metadata);
+        fs.outputFileSync(path.join(packagePath, 'prod', bundle, 'customerWidget.js'), prodJavaScript);
+
+        const built = await SfpPackageBuilder.buildPackageFromProjectDirectory(logger, project, packageName);
+        const prodBundle = path.join(built.workingDirectory, packagePath, 'prod', bundle);
+        expect(fs.readFileSync(path.join(prodBundle, 'customerWidget.js'), 'utf8')).toBe(prodJavaScript);
+        expect(fs.readFileSync(path.join(prodBundle, 'customerWidget.html'), 'utf8')).toBe(html);
+        expect(fs.readFileSync(path.join(prodBundle, 'customerWidget.js-meta.xml'), 'utf8')).toBe(metadata);
+    });
+
     it('accepts a matching alias without a default and rejects a missing alias and default', async () => {
         writeProject({ mergeMode: true });
         addPermission('uat', 'UatOnly', 'UAT label');
@@ -151,6 +176,21 @@ describe('aliasfy merge mode', () => {
         built.sourceDir = built.workingDirectory;
         expect(await installer(built, 'uat').selectPackageDirectory(built)).toBe(path.join(packagePath, 'uat'));
         await expect(installer(built, 'other').selectPackageDirectory(built)).rejects.toThrow('does not have an alias');
+
+        const props = {
+            targetUsername: 'user@example.com',
+            artifactDir: 'artifacts',
+            deploymentMode: DeploymentMode.NORMAL,
+            isTestsToBeTriggered: false,
+            skipIfPackageInstalled: false,
+            waitTime: 60,
+            logger,
+        };
+        const artifacts = { [packageName]: { sfpPackage: built, sourceDirectory: built.sourceDir } };
+        const deployer = new DeployImpl({ ...props, currentStage: Stage.DEPLOY });
+        expect(deployer['getPackagesToDeploy'](built.projectConfig, artifacts)).toEqual([built]);
+        const preparer = new DeployImpl({ ...props, currentStage: Stage.PREPARE });
+        expect(preparer['getPackagesToDeploy'](built.projectConfig, artifacts)).toEqual([]);
     });
 
     it('rejects merge mode for data packages', async () => {
@@ -159,13 +199,21 @@ describe('aliasfy merge mode', () => {
             .rejects.toThrow('only supported for source packages');
     });
 
-    it('includes merge-mode source packages when prepare selects packages to build', () => {
-        fs.writeJsonSync('sfdx-project.json', {
+    it('excludes alias-only packages from prepare even when a build collection references them', async () => {
+        const projectConfig = {
             packageDirectories: [
-                { path: 'merged', package: 'merged', versionNumber: '1.0.0.0', aliasfy: { mergeMode: true } },
+                {
+                    path: 'merged', package: 'merged', versionNumber: '1.0.0.0', aliasfy: { mergeMode: true },
+                    buildCollection: ['alias-only'],
+                },
+                { path: 'alias-only', package: 'alias-only', versionNumber: '1.0.0.0', aliasfy: { mergeMode: true } },
                 { path: 'standard', package: 'standard', versionNumber: '1.0.0.0', aliasfy: true },
             ],
-        });
+        };
+        fs.writeJsonSync('sfdx-project.json', projectConfig);
+        fs.ensureDirSync('merged/default');
+        fs.ensureDirSync('alias-only/uat/main/default');
+        jest.spyOn(PackageDiffImpl.prototype, 'exec').mockResolvedValue({ isToBeBuilt: true, reason: 'changed' });
 
         const builder = new BuildImpl({
             currentStage: Stage.PREPARE,
@@ -176,8 +224,20 @@ describe('aliasfy merge mode', () => {
             buildNumber: 1,
             isBuildAllAsSourcePackages: false,
         });
-        const resolver = new ImpactedPackagesResolver({ currentStage: Stage.PREPARE }, logger);
+        builder['projectConfig'] = projectConfig;
+        const resolver = new ImpactedPackagesResolver({ currentStage: Stage.PREPARE, projectDirectory: project }, logger);
         expect(builder['getPackagesToBeBuilt'](project)).toEqual(['merged']);
         expect(resolver['getPackagesToBeBuilt'](project)).toEqual(['merged']);
+        expect([...(await builder['filterPackagesToBeBuiltByChanged'](project, ['merged'], undefined)).keys()])
+            .toEqual(['merged']);
+        expect([...(await resolver.getImpactedPackages()).keys()]).toEqual(['merged']);
+    });
+
+    it.each([undefined, {}])('skips artifact installation for an alias-only prepare project (fetch config %j)', async (fetchArtifacts) => {
+        writeProject({ mergeMode: true });
+        fs.ensureDirSync(path.join(packagePath, 'uat'));
+        const prepare = new PrepareImpl(undefined, { fetchArtifacts } as PoolConfig, LoggerLevel.INFO);
+
+        await expect(prepare['getPackageArtifacts']()).resolves.toBe(false);
     });
 });

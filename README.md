@@ -134,6 +134,10 @@ Set `aliasfy` on a source package in `sfdx-project.json`:
 
 Keep shared metadata under `packages/env-settings/default/` and put each org's additions and overrides in a sibling folder named for its Salesforce CLI alias, such as `uat/` or `prod/`. At build time sfp copies missing files from `default/` into each alias folder in the artifact. A file with the same relative path in an alias folder takes precedence. The source checkout stays intact. For an org without a matching alias folder, including production, installation falls back to `default/` when it exists.
 
+Inheritance applies to individual files, including files in a multi-file component. For example, an LWC JavaScript override in `prod/` still inherits the HTML and metadata XML from `default/` when those files are absent in `prod/`. Omitting a file from an alias folder does not remove it from the deployed component. Keep complementary files compatible with each other and use a separate package if an environment needs an entirely different file set.
+
+Pool preparation skips merge-mode packages without a top-level `default/` directory. They can still be built and installed into an org with a matching alias.
+
 Use the updated CLI for both build and deployment. The existing `"aliasfy": true` setting keeps its sandbox-only fallback behavior.
 
 #### Maintainers
