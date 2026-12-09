@@ -1,3 +1,5 @@
+ARG NODE_MAJOR=24
+FROM node:${NODE_MAJOR}-bookworm-slim AS node-runtime
 FROM ubuntu:24.04
 
 
@@ -5,15 +7,14 @@ ARG SF_CLI_VERSION=2.100.4
 ARG BROWSERFORCE_VERSION=5.0.0
 ARG SFDMU_VERSION=4.38.0
 ARG GIT_COMMIT
-ARG NODE_MAJOR=24
 
-LABEL org.opencontainers.image.description "sfp is a build system for modular development in Salesforce."
-LABEL org.opencontainers.image.licenses "MIT"
-LABEL org.opencontainers.image.url "https://github.com/gethrok/sfp"
-LABEL org.opencontainers.image.documentation "https://github.com/gethrok/sfp#readme"
-LABEL org.opencontainers.image.revision $GIT_COMMIT
-LABEL org.opencontainers.image.source "https://github.com/gethrok/sfp"
-LABEL org.opencontainers.image.title "sfp Community Edition"
+LABEL org.opencontainers.image.description="sfp is a build system for modular development in Salesforce."
+LABEL org.opencontainers.image.licenses="MIT"
+LABEL org.opencontainers.image.url="https://github.com/gethrok/sfp"
+LABEL org.opencontainers.image.documentation="https://github.com/gethrok/sfp#readme"
+LABEL org.opencontainers.image.revision=$GIT_COMMIT
+LABEL org.opencontainers.image.source="https://github.com/gethrok/sfp"
+LABEL org.opencontainers.image.title="sfp Community Edition"
 
 
 ENV DEBIAN_FRONTEND=noninteractive
@@ -23,6 +24,7 @@ RUN ln -sf bash /bin/sh
 
 
 RUN apt-get update && \
+    apt-get upgrade -y && \
     apt-get -y install --no-install-recommends \
     jq \
     zip \
@@ -31,6 +33,10 @@ RUN apt-get update && \
     wget \
     git \
     tzdata \
+    ca-certificates \
+    g++ \
+    make \
+    python3 \
     openjdk-21-jre-headless \
     libgtk2.0-0t64 \
     libgtk-3-0t64 \
@@ -60,26 +66,14 @@ RUN apt-get update && \
 ENV TZ=UTC
 RUN ln -snf /usr/share/zoneinfo/$TZ /etc/localtime && echo $TZ > /etc/timezone
 
-# Install Node.js and build dependencies in one layer
-RUN apt-get update && \
-    apt-get upgrade -y && \
-    apt-get -y install --no-install-recommends \
-      make python3 \
-      ca-certificates \
-      gcc-14 g++-14 \
-      gnupg \
-    && mkdir -p /etc/apt/keyrings \
-    && curl -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key | gpg --dearmor -o /etc/apt/keyrings/nodesource.gpg \
-    && echo "deb [signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_$NODE_MAJOR.x nodistro main" | tee /etc/apt/sources.list.d/nodesource.list \
-    && apt-get update \
-    && apt-get -y install --no-install-recommends nodejs \
-    && update-alternatives --install /usr/bin/gcc gcc /usr/bin/gcc-14 100 \
-       --slave /usr/bin/g++ g++ /usr/bin/g++-14 \
-       --slave /usr/bin/gcov gcov /usr/bin/gcov-14 \
-    && update-alternatives --install /usr/bin/cc cc /usr/bin/gcc 100 \
-    && apt-get autoremove --assume-yes \
-    && apt-get clean --assume-yes \
-    && rm -rf /var/lib/apt/lists/* 
+# Copy the official Node.js distribution for the target architecture.
+COPY --from=node-runtime /usr/local/bin/node /usr/local/bin/node
+COPY --from=node-runtime /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
+RUN ln -s node /usr/local/bin/nodejs \
+    && ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
+    && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx \
+    && node --version \
+    && npm --version
 
 # install yarn
 RUN npm install --global yarn --omit-dev \
@@ -99,7 +93,7 @@ RUN npm install --global --omit=dev \
 ENV XDG_DATA_HOME=/sf_plugins/.local/share \
     XDG_CONFIG_HOME=/sf_plugins/.config  \
     XDG_CACHE_HOME=/sf_plugins/.cache \
-    JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64/ \
+    JAVA_HOME=/usr/local/java \
     PUPPETEER_CACHE_DIR=/root/.cache/puppeteer
 
 
@@ -107,7 +101,8 @@ ENV XDG_DATA_HOME=/sf_plugins/.local/share \
 # Create isolated plugins directory with rwx permission for all users
 # Azure pipelines switches to a container-user which does not have access
 # to the root directory where plugins are normally installed
-RUN mkdir -p $XDG_DATA_HOME && \
+RUN ln -s "$(dirname "$(dirname "$(readlink -f "$(command -v java)")")")" "$JAVA_HOME" && \
+    mkdir -p $XDG_DATA_HOME && \
     mkdir -p $XDG_CONFIG_HOME && \
     mkdir -p $XDG_CACHE_HOME && \
     chmod -R 777 /sf_plugins && \
