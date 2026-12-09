@@ -90,14 +90,25 @@ jobs:
         env:
           NODE_AUTH_TOKEN: ${{ github.token }}
         run: |
-          tarball=$(find dist -maxdepth 1 -name '*.tgz' -print)
+          tarballs=("$PWD"/dist/*.tgz)
+          if (( ${#tarballs[@]} != 1 )) || [[ ! -f "${tarballs[0]}" ]]; then
+            echo "Expected exactly one tested tarball in dist/" >&2
+            exit 1
+          fi
+          tarball=${tarballs[0]}
           package=$(node -p "require('./package.json').name")
           local_integrity="sha512-$(openssl dgst -sha512 -binary "$tarball" | openssl base64 -A)"
-          published_integrity=$(npm view "$package@$VERSION" dist.integrity || true)
-          if [[ -z "$published_integrity" ]]; then
+          lookup_error=$(mktemp)
+          trap 'rm -f -- "$lookup_error"' EXIT
+          if published_integrity=$(npm view "$package@$VERSION" dist.integrity 2>"$lookup_error"); then
+            if [[ "$published_integrity" != "$local_integrity" ]]; then
+              echo "Published npm package differs from the tested tarball" >&2
+              exit 1
+            fi
+          elif grep -q '^npm error code E404$' "$lookup_error"; then
             npm publish "$tarball"
-          elif [[ "$published_integrity" != "$local_integrity" ]]; then
-            echo "Published npm package differs from the tested tarball" >&2
+          else
+            cat "$lookup_error" >&2
             exit 1
           fi
       - name: Attach the tarball to a GitHub release
