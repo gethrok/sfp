@@ -1,27 +1,10 @@
-# ⚠️ End of Life Notice - May 2026
+# sfp Community Edition
 
-> **sfp Community Edition will be sunset in May 2026.**
+This is an independently maintained fork of [flxbl-io/sfp](https://github.com/flxbl-io/sfp), which the original maintainers archived on April 27, 2026.
 
-Thank you for being part of the flxbl community over the last 6 years. It's been a great experience building this out alongside all of you—starting from an Azure DevOps extension put together in a weekend, to a plugin, and eventually to a CLI. Today we have 300+ orgs using it in their CI/CD workflows.
+We use AI to help maintain the CLI and make small improvements for teams that still use sfp Community Edition. Our work focuses on bug fixes, dependency updates, and performance improvements.
 
-Over the last 2 years, as we started building sfp pro (initially as a means to sustain the overall project), we didn't anticipate the extent of changes we'd introduce to support developers with an experience that removes the need to pause and ponder—staying in your natural flow. We introduced codev and sfp server. sfp server is rapidly evolving into our vision of "devhub++", with codev providing the visual interface on web/desktop and sfp pro cli providing the CLI interface. We're hoping to promote sfp server and codev from beta to v1 at the beginning of April.
-
-All of this means the architecture has changed drastically—community and pro are now two entirely different codebases. The community edition has to be maintained independently, and to be transparent, we haven't been able to ship new features to the community for a while now. It's also become hard to align documentation across both topologies, creating confusion for organisations upgrading or new to the ecosystem.
-
-We've decided to sunset sfp community edition by May 2026. Issues and PRs are no longer being accepted. The repo will remain available if you want to fork and maintain it internally—see the build instructions below.
-
-Thanks once again for your understanding and all your contributions.
-
-### Timeline
-
-| Date | Milestone |
-|------|-----------|
-| January 2026 | Issues and PR intake closed |
-| Feb - April 2026 | Build instructions and Claude instructions added for users who are forking |
-| Early May 2026 | Repository archived, docs updated to focus on new terminology |
-
----
-
+[Install this fork as `@gethrok/sfp`](#maintained-fork) · [Read the original end-of-life notice](https://github.com/flxbl-io/sfp#readme)
 
 ```
 
@@ -41,18 +24,9 @@ Thanks once again for your understanding and all your contributions.
 
 
 ```
-![Version](https://img.shields.io/npm/v/@flxbl-io/sfp.svg)
-[![GitHub stars](https://img.shields.io/github/stars/flxbl-io/sfp)](https://gitHub.com/flxbl-io/sfp/stargazers/)
-[![GitHub contributors](https://img.shields.io/github/contributors/flxbl-io/sfp.svg)](https://github.com/flxbl-io/sfp/graphs/contributors/)
-[![License](https://img.shields.io/badge/license-MIT-green)](https://github.com/flxbl-io/sfp/blob/main/LICENSE)
+[![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-[![DeepScan grade](https://deepscan.io/api/teams/23310/projects/26589/branches/848646/badge/grade.svg)](https://deepscan.io/dashboard#view=project&tid=23310&pid=26589&bid=848646)
-[![CodeFactor](https://www.codefactor.io/repository/github/flxbl-io/sfp/badge)](https://www.codefactor.io/repository/github/flxbl-io/sfp)
-[![FOSSA Status](https://app.fossa.com/api/projects/git%2Bgithub.com%2Fflxbl-io%2Fsfp.svg?type=shield&issueType=license)](https://app.fossa.com/projects/git%2Bgithub.com%2Fflxbl-io%2Fsfp?ref=badge_shield&issueType=license) [![CII Best Practices](https://bestpractices.coreinfrastructure.org/projects/5614/badge)](https://bestpractices.coreinfrastructure.org/projects/5614)
-
-[![Join slack](https://i.imgur.com/FZZmA3g.png)](https://launchpass.com/flxblio)
-
-sfp is an purpose built  cli based tool specifically designed for modular Salesforce development and release management.   sfp is aimed at streamlining and automating the build, test, and deployment processes of Salesforce metadata,  code and data. It extends sf cli functionalities, focusing on artifact-driven development to enhance DevOps practices within Salesforce projects.
+sfp is a command-line tool for modular Salesforce development and release management. It extends the Salesforce CLI to automate building, testing, and deploying Salesforce metadata, code, and data.
 
 ## Key Aspects of sfp:
 
