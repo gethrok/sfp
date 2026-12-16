@@ -37,6 +37,7 @@ export default class ScratchOrgOperator {
         let scratchOrg: ScratchOrg = {
             alias: alias,
             orgId: scatchOrgResult.orgId,
+            recordId: scatchOrgResult.recordId,
             username: scatchOrgResult.username,
             loginURL: scatchOrgResult.loginURL,
             elapsedTime: Date.now() - startTime,
@@ -103,6 +104,7 @@ export default class ScratchOrgOperator {
         return {
             username: username,
             loginURL: scratchOrgInfo.LoginUrl,
+            recordId: scratchOrgInfo.Id,
             warnings,
             orgId: authFields.orgId,
         };

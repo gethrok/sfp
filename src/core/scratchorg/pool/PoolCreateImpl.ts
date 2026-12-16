@@ -5,10 +5,10 @@ import { PoolBaseImpl } from './PoolBaseImpl';
 import ScratchOrg from '../ScratchOrg';
 import ScratchOrgInfoFetcher from './services/fetchers/ScratchOrgInfoFetcher';
 import ScratchOrgLimitsFetcher from './services/fetchers/ScratchOrgLimitsFetcher';
-import ScratchOrgInfoAssigner from './services/updaters/ScratchOrgInfoAssigner';
+import ScratchOrgInfoAssigner, { UnconfirmedAvailabilityError } from './services/updaters/ScratchOrgInfoAssigner';
 import * as rimraf from 'rimraf';
 import * as fs from 'fs-extra';
-import PoolJobExecutor, { ScriptExecutionResult } from './PoolJobExecutor';
+import PoolJobExecutor from './PoolJobExecutor';
 import { PoolError, PoolErrorCodes } from './PoolError';
 import SFPLogger, { COLOR_KEY_MESSAGE, LoggerLevel } from '@flxbl-io/sfp-logger';
 import { Result, ok, err } from 'neverthrow';
@@ -24,14 +24,12 @@ import path from 'path';
 const retry = require('async-retry');
 
 export default class PoolCreateImpl extends PoolBaseImpl {
-    private limiter;
-    private scriptExecutorWrappedForBottleneck;
+    private readonly preparationLimiter: Bottleneck;
     private limits: any;
     private scratchOrgInfoFetcher: ScratchOrgInfoFetcher;
     private scratchOrgInfoAssigner: ScratchOrgInfoAssigner;
     private scratchOrgOperator: ScratchOrgOperator;
     private totalToBeAllocated: number;
-    private totalAllocated: number = 0;
 
     public constructor(
         hubOrg: Org,
@@ -40,18 +38,11 @@ export default class PoolCreateImpl extends PoolBaseImpl {
         private logLevel: LoggerLevel
     ) {
         super(hubOrg);
-        this.limiter = new Bottleneck({
-            maxConcurrent: this.pool.batchSize,
-        });
-
-        this.scriptExecutorWrappedForBottleneck = this.limiter.wrap(this.scriptExecutor);
+        this.preparationLimiter = new Bottleneck({ maxConcurrent: pool.batchSize });
     }
 
     protected async onExec(): Promise<Result<PoolConfig, PoolError>> {
         await this.hubOrg.refreshAuth();
-
-        const scriptExecPromises: Array<Promise<ScriptExecutionResult>> = [];
-
 
         //fetch current status limits
         this.limits = await new ScratchOrgLimitsFetcher(this.hubOrg).getScratchOrgLimits();
@@ -99,18 +90,15 @@ export default class PoolCreateImpl extends PoolBaseImpl {
                 }
             }
             if (!this.pool.snapshotPool) {
-                //Generate Scratch Orgs
-                this.pool.scratchOrgs = await this.generateScratchOrgs(
-                    this.pool,
-                    this.scratchOrgOperator,
-                    this.scratchOrgInfoAssigner
-                );
+                this.pool.scratchOrgs = await this.generateScratchOrgs(this.pool);
             } else {
                 this.pool.scratchOrgs = await this.fetchScratchOrgsFromSnapshotPool(
                     this.pool,
                     this.scratchOrgInfoFetcher,
                     this.scratchOrgInfoAssigner
                 );
+                const completed = await Promise.all(this.pool.scratchOrgs.map((org) => this.prepareOrg(org)));
+                this.pool.scratchOrgs = completed.filter((org): org is ScratchOrg => !!org);
             }
         } catch (error) {
             return err({
@@ -120,14 +108,6 @@ export default class PoolCreateImpl extends PoolBaseImpl {
                 errorCode: PoolErrorCodes.UnableToProvisionAny,
             });
         }
-
-        // Assign workers to executed scripts
-        for (const scratchOrg of this.pool.scratchOrgs) {
-            const result = this.scriptExecutorWrappedForBottleneck(scratchOrg, this.hubOrg.getUsername());
-            scriptExecPromises.push(result);
-        }
-
-        await Promise.all(scriptExecPromises);
 
         this.pool = await this.finalizeGeneratedScratchOrgs(
             this.pool,
@@ -144,8 +124,6 @@ export default class PoolCreateImpl extends PoolBaseImpl {
             });
         }
         return ok(this.pool);
-
-
     }
 
     private async computeAllocation(): Promise<number> {
@@ -181,107 +159,55 @@ export default class PoolCreateImpl extends PoolBaseImpl {
         return pool.to_allocate;
     }
 
-    private async generateScratchOrgs(
-        pool: PoolConfig,
-        scratchOrgOperator: ScratchOrgOperator,
-        scratchOrgInfoAssigner: ScratchOrgInfoAssigner
-    ) {
-        //Generate Scratch Orgs
+    private async generateScratchOrgs(pool: PoolConfig): Promise<ScratchOrg[]> {
         SFPLogger.log(COLOR_KEY_MESSAGE('Generate Scratch Orgs..'), LoggerLevel.INFO);
-
-        const scratchOrgPromises = new Array<Promise<ScratchOrg>>();
-
-        const scratchOrgCreationLimiter = new Bottleneck({
-            maxConcurrent: pool.batchSize,
-        });
-
         addDescriptionToScratchOrg(pool);
 
+        // Independent limits let creation keep running while earlier orgs verify and deploy.
+        const creation = new Bottleneck({ maxConcurrent: pool.batchSize });
+        const verification = new Bottleneck({ maxConcurrent: pool.batchSize });
         const startTime = Date.now();
-        for (let i = 1; i <= pool.to_allocate; i++) {
-            const scratchOrgPromise: Promise<ScratchOrg> = scratchOrgCreationLimiter.schedule(() =>
-                scratchOrgOperator.create(`SO` + i, this.pool.configFilePath, this.pool.expiry, this.pool.waitTime, this.pool)
-            );
-            scratchOrgPromises.push(scratchOrgPromise);
-        }
-
-        SFPLogger.log(`Waiting for all scratch org request to complete, Please wait`);
-        //Wait for all orgs to be created
-        const scratchOrgCreationResults = await Promise.allSettled(scratchOrgPromises);
-        //Only worry about scrath orgs that have suceeded
-        const isFulfilled = <T>(p: PromiseSettledResult<T>): p is PromiseFulfilledResult<T> => p.status === 'fulfilled';
-        const isRejected = <T>(p: PromiseSettledResult<T>): p is PromiseRejectedResult => p.status === 'rejected';
-
-        let scratchOrgs = scratchOrgCreationResults.filter(isFulfilled).map((p) => p.value);
-        const rejectedScratchOrgs = scratchOrgCreationResults.filter(isRejected).map((p) => p.reason);
-        for (const reason of rejectedScratchOrgs) {
-            if (reason.message.includes(`The client has timed out`)) {
-                //Log how many we were able to create
-                const elapsedTime = Date.now() - startTime;
-                SFPLogger.log(
-                    `A scratch org creation was rejected due to saleforce not responding within the set wait time of ${pool.waitTime} mins \n` +
-                        `Time elasped so far ${COLOR_KEY_MESSAGE(
-                            getFormattedTime(elapsedTime)
-                        )},You might need to inrease the wait time further and rety `
-                );
-            } else SFPLogger.log(`A scratch org creation was rejected due to ${reason.message}`);
-        }
-
-        //Log how many we were able to create
-        const elapsedTime = Date.now() - startTime;
-        SFPLogger.log(
-            `Created ${COLOR_SUCCESS(scratchOrgs.length)} of ${pool.to_allocate} successfully with ${COLOR_ERROR(
-                rejectedScratchOrgs.length
-            )} failures in ${COLOR_KEY_MESSAGE(getFormattedTime(elapsedTime))}`
+        const requests = Array.from({ length: pool.to_allocate }, (_, index) =>
+            creation.schedule(() =>
+                this.scratchOrgOperator.create(`SO${index + 1}`, pool.configFilePath, pool.expiry, pool.waitTime, pool)
+            )
         );
 
-        SFPStatsSender.logElapsedTime(`pool.scratchorg.creation.time`, elapsedTime, { pool: pool.tag });
-        if (scratchOrgs && scratchOrgs.length > 0) {
-            //Splice scratchorgs that are having incorrect status of deleted , Why salesforce why??
-            let index = scratchOrgs.length;
-            while (index--) {
-                try {
-                    const orgDetails = await retry(
-                        async (bail) => {
-                            return await new OrgDetailsFetcher(scratchOrgs[index].username).getOrgDetails();
-                        },
-                        { retries: 3, minTimeout: 2000 }
-                    );
-
-                    if (orgDetails.status === 'Deleted') {
-                        throw new Error(
-                            `Throwing away scratch org ${scratchOrgs[index].alias} as it has a status of deleted`
-                        );
-                    }
-                } catch (error) {
-                    SFPLogger.log(
-                        `Unable to check status of scratch org ${scratchOrgs[index].username} due to ${error.message}`,
-                        LoggerLevel.WARN
-                    );
-                    scratchOrgs.splice(index, 1);
-                }
+        const jobs = requests.map(async (request) => {
+            let org: ScratchOrg;
+            try {
+                org = await request;
+            } catch (error) {
+                const message = error.message?.includes('The client has timed out')
+                    ? `Salesforce did not respond within ${pool.waitTime} minutes. Consider increasing waitTime.`
+                    : error.message;
+                SFPLogger.log(`Scratch org creation failed: ${message}`, LoggerLevel.WARN);
+                return;
             }
 
-            scratchOrgs = await this.scratchOrgInfoFetcher.getScratchOrgRecordId(scratchOrgs);
-
-            const scratchOrgInprogress = [];
-
-            scratchOrgs.forEach((scratchOrg) => {
-                scratchOrgInprogress.push({
-                    Id: scratchOrg.recordId,
-                    Pooltag__c: this.pool.tag,
-                    Password__c: scratchOrg.password,
-                    SfdxAuthUrl__c: scratchOrg.sfdxAuthUrl,
-                    Allocation_status__c: 'In Progress',
-                });
-            });
-
-            if (scratchOrgInprogress.length > 0) {
-                //set pool tag
-                await scratchOrgInfoAssigner.setScratchOrgInfo(scratchOrgInprogress);
+            try {
+                await verification.schedule(() => this.verifyOrg(org));
+            } catch (error) {
+                SFPLogger.log(`Unable to verify ${org.username}: ${error.message}`, LoggerLevel.WARN);
+                return;
             }
-            return scratchOrgs;
-        } else throw new Error(`No scratch orgs were sucesfully generated`);
+
+            return this.prepareOrg(org);
+        });
+
+        // Measure creation alone. Jobs above are already running, including preparation.
+        const results = await Promise.allSettled(requests);
+        const created = results.filter((result) => result.status === 'fulfilled').length;
+        const elapsedTime = Date.now() - startTime;
+        SFPLogger.log(
+            `Created ${COLOR_SUCCESS(created)} of ${pool.to_allocate} successfully with ${COLOR_ERROR(
+                results.length - created
+            )} failures in ${COLOR_KEY_MESSAGE(getFormattedTime(elapsedTime))}`
+        );
+        SFPStatsSender.logElapsedTime('pool.scratchorg.creation.time', elapsedTime, { pool: pool.tag });
+
+        const completed = await Promise.all(jobs);
+        return completed.filter((org): org is ScratchOrg => !!org);
 
         function addDescriptionToScratchOrg(pool: PoolConfig) {
 
@@ -319,6 +245,45 @@ export default class PoolCreateImpl extends PoolBaseImpl {
             }
             return result;
         }
+    }
+
+    private async verifyOrg(org: ScratchOrg): Promise<void> {
+        const details = await retry(() => new OrgDetailsFetcher(org.username).getOrgDetails(), {
+            retries: 3,
+            minTimeout: 2000,
+        });
+        if (details.status === 'Deleted') throw new Error('Scratch org has been deleted');
+
+        // Some creation responses omit the ScratchOrgInfo Id.
+        org.orgId = org.orgId.slice(0, 15);
+        if (!org.recordId) await this.scratchOrgInfoFetcher.getScratchOrgRecordId([org]);
+    }
+
+    private async prepareOrg(org: ScratchOrg): Promise<ScratchOrg | undefined> {
+        try {
+            if (!this.pool.snapshotPool) {
+                await this.scratchOrgInfoAssigner.queueScratchOrgInfo({
+                    Id: org.recordId,
+                    Pooltag__c: this.pool.tag,
+                    Password__c: org.password,
+                    SfdxAuthUrl__c: org.sfdxAuthUrl,
+                    Allocation_status__c: 'In Progress',
+                });
+            }
+            await this.preparationLimiter.schedule(() => this.scriptExecutor(org));
+        } catch (error) {
+            SFPStatsSender.logCount('prepare.org.failed');
+            if (error instanceof UnconfirmedAvailabilityError) {
+                SFPLogger.log(
+                    `Unable to confirm availability of ${org.username}. Check its Dev Hub record before cleanup.`,
+                    LoggerLevel.ERROR
+                );
+                return;
+            }
+            org.isScriptExecuted = false;
+            org.failureMessage = error.message;
+        }
+        return org;
     }
 
     private async fetchScratchOrgsFromSnapshotPool(
@@ -373,7 +338,7 @@ export default class PoolCreateImpl extends PoolBaseImpl {
         scratchOrgOperator: ScratchOrgOperator,
         scratchOrgInfoFetcher: ScratchOrgInfoFetcher
     ) {
-        pool.failedToCreate = 0;
+        pool.failedToCreate = pool.to_allocate - pool.scratchOrgs.length;
         for (let i = pool.scratchOrgs.length - 1; i >= 0; i--) {
             const scratchOrg = pool.scratchOrgs[i];
             if (scratchOrg.isScriptExecuted) {
@@ -381,7 +346,7 @@ export default class PoolCreateImpl extends PoolBaseImpl {
             }
 
             SFPLogger.log(
-                `Failed to execute scripts for ${scratchOrg.username} with alias ${scratchOrg.alias} due to ${scratchOrg.failureMessage}`,
+                `Failed to prepare ${scratchOrg.username} with alias ${scratchOrg.alias} due to ${scratchOrg.failureMessage}`,
                 LoggerLevel.ERROR
             );
 
@@ -407,7 +372,7 @@ export default class PoolCreateImpl extends PoolBaseImpl {
         return pool;
     }
 
-    private async scriptExecutor(scratchOrg: ScratchOrg): Promise<ScratchOrg> {
+    private async scriptExecutor(scratchOrg: ScratchOrg): Promise<void> {
         SFPLogger.log(
             `Executing Preparation Job ${scratchOrg.alias} with username: ${scratchOrg.username}`,
             LoggerLevel.INFO
@@ -417,19 +382,12 @@ export default class PoolCreateImpl extends PoolBaseImpl {
         const result = await this.poolScriptExecutor.execute(scratchOrg, this.hubOrg, this.logLevel);
 
         if (result.isOk()) {
-            scratchOrg.isScriptExecuted = true;
-            const submitInfoToPool = await this.scratchOrgInfoAssigner.setScratchOrgInfo({
+            await this.scratchOrgInfoAssigner.queueScratchOrgInfo({
                 Id: scratchOrg.recordId,
                 Allocation_status__c: 'Available',
             });
-            if (!submitInfoToPool) {
-                scratchOrg.isScriptExecuted = false;
-                scratchOrg.failureMessage = 'Unable to set the scratch org record in Pool';
-                SFPStatsSender.logCount('prepare.org.failed');
-            } else {
-                SFPStatsSender.logCount('prepare.org.succeeded');
-            }
-
+            scratchOrg.isScriptExecuted = true;
+            SFPStatsSender.logCount('prepare.org.succeeded');
             SFPStatsSender.logElapsedTime('prepare.org.singlejob.elapsed_time', Date.now() - startTime, {
                 poolname: this.pool.tag,
             });
@@ -438,7 +396,5 @@ export default class PoolCreateImpl extends PoolBaseImpl {
             scratchOrg.failureMessage = result.error.message;
             SFPStatsSender.logCount('prepare.org.failed');
         }
-
-        return scratchOrg;
     }
 }
