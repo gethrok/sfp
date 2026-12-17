@@ -14,36 +14,45 @@ export default class ImpactedApexTestClassFetcher {
     ) {}
 
     public async getImpactedTestClasses(): Promise<string[]> {
-    
-        let invalidatedClasses = [];
-        let invalidatedTestClasses = [];
+        const changes = this.changedComponents.filter(component => component.package === this.sfpPackage.packageName);
+        const hasChangedApex = changes.some(component => component.type === 'ApexClass' || component.type === 'ApexTrigger');
+        try {
+            return await this.selectTests(changes, hasChangedApex);
+        } catch (error) {
+            const tests = this.sfpPackage.apexTestClassses ?? [];
+            if (hasChangedApex && !tests.length && !this.sfpPackage.packageDescriptor?.skipTesting) {
+                throw new Error(
+                    `Unable to analyze changed Apex in ${this.sfpPackage.packageName} and no package tests are available: ${error}`
+                );
+            }
+            SFPLogger.log(
+                `Unable to compute impacted test classes, defaulting to all test classes due to error ${error}`,
+                LoggerLevel.ERROR,
+                this.logger
+            );
+            return tests;
+        }
+    }
 
-        try
-        {
-        let validatedChangedComponents = this.changedComponents.filter(
-            (component) => component.package == this.sfpPackage.packageName
-        );
+    private async selectTests(changes: Component[], hasChangedApex: boolean): Promise<string[]> {
+        let invalidatedClasses: string[] = [];
+        SFPLogger.log('Computing impacted Apex classes and associated tests', LoggerLevel.INFO, this.logger);
+        SFPLogger.log(`Changed components ${JSON.stringify(changes)}`, LoggerLevel.INFO, this.logger);
 
-        SFPLogger.log(`Computing impacted apex class and associated tests`, LoggerLevel.INFO, this.logger);
-        SFPLogger.log(`Changed components ${JSON.stringify(validatedChangedComponents)}`, LoggerLevel.INFO, this.logger);
-
-    
-       
-        let apexLinkImpl = new ApexDepedencyCheckImpl(this.logger,path.join(this.sfpPackage.workingDirectory, this.sfpPackage.packageDirectory));
-        let dependencies = (await apexLinkImpl.execute()).dependencies;
-
-        if(dependencies.length==0)
-        {
-            //go for another attempt
-            SFPLogger.log(`No dependencies found, retrying with apexlink,Retrying again`, LoggerLevel.INFO,this.logger);
-            apexLinkImpl = new ApexDepedencyCheckImpl(this.logger,this.sfpPackage.workingDirectory);
-            dependencies = (await apexLinkImpl.execute()).dependencies;
+        const directory = path.join(this.sfpPackage.workingDirectory, this.sfpPackage.packageDirectory);
+        let dependencies = (await new ApexDepedencyCheckImpl(this.logger, directory).execute()).dependencies;
+        if (dependencies.length === 0) {
+            SFPLogger.log('No dependencies found, retrying ApexLink at project level', LoggerLevel.INFO, this.logger);
+            dependencies = (await new ApexDepedencyCheckImpl(this.logger, this.sfpPackage.workingDirectory).execute()).dependencies;
+            if (dependencies.length === 0 && hasChangedApex) {
+                throw new Error('ApexLink returned no dependencies after retrying');
+            }
         }
 
         SFPLogger.log(`Dependencies: ${JSON.stringify(dependencies)}`, LoggerLevel.INFO,this.logger);
 
         //compute invalidated apex classes
-        for (const changedComponent of validatedChangedComponents) {
+        for (const changedComponent of changes) {
             //If the component is a permset or profile, add every test class
             //There is a change in security model, add all test classes as invalidated
             // Temoorarily disabled this check as it is not working as expected
@@ -70,21 +79,12 @@ export default class ImpactedApexTestClassFetcher {
 
         SFPLogger.log(`Impacted classes: ${COLOR_KEY_MESSAGE(invalidatedClasses)}`, LoggerLevel.INFO, this.logger);
         //Filter all apex classes by means of whats is detected in test classes list
-        invalidatedTestClasses = _.intersection(invalidatedClasses, this.sfpPackage.apexTestClassses);
+        const invalidatedTestClasses = _.intersection(invalidatedClasses, this.sfpPackage.apexTestClassses);
         SFPLogger.log(
             `Impacted test classes: ${COLOR_KEY_MESSAGE(invalidatedTestClasses)}`,
             LoggerLevel.INFO,
             this.logger
         );
-        }catch(error)
-        {
-            SFPLogger.log(
-                `Unable to compute impacted test classes, defaulting to all test classes due to error ${error}`,
-                LoggerLevel.ERROR,
-                this.logger
-            );
-            invalidatedClasses = this.sfpPackage.apexTestClassses;
-        }
         return invalidatedTestClasses;
     }
 }

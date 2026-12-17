@@ -59,15 +59,17 @@ export default class ReleaseImpl {
             this.props.npmrcPath,
             this.logger
         );
-        await fetchImpl.fetchArtifacts(this.props.releaseDefinitions);
+        try {
+            await fetchImpl.fetchRequiredArtifacts(this.props.releaseDefinitions);
+        } finally {
+            groupSection.end();
+        }
 
         SFPLogger.log(COLOR_INFO(`Sorting order of release definitions...`), LoggerLevel.INFO, this.logger);
-        const sortedReleaseDefns = await this.getSortedReleaseDefns('artifacts',this.props.releaseDefinitions, this.logger);
+        const sortedReleaseDefns = await this.getSortedReleaseDefns(this.props.releaseDefinitions, this.logger);
         const sortedReleaseOrder = sortedReleaseDefns.map((def) => def.release);
         SFPLogger.log(COLOR_KEY_MESSAGE(`Order of  Release Definitions: ${JSON.stringify(sortedReleaseOrder)}`), LoggerLevel.INFO, this.logger);
 
-
-        groupSection.end();
 
         let installDependenciesResult: InstallDependenciesResult;
         installDependenciesResult = await this.installPackageDependencies(
@@ -272,9 +274,13 @@ export default class ReleaseImpl {
         return deploymentResults;
     }
 
-    private async getSortedReleaseDefns(artifactDirectory: string,releaseDefns:ReleaseDefinition[], logger: Logger): Promise<any> {
-        let artifacts = ArtifactFetcher.fetchArtifacts(artifactDirectory, null, logger);
-        if (artifacts.length === 0) throw new Error(`No artifacts to deploy found in ${artifactDirectory}`);
+    private async getSortedReleaseDefns(releaseDefns: ReleaseDefinition[], logger: Logger): Promise<ReleaseDefinition[]> {
+        const artifacts = releaseDefns.flatMap(definition => {
+            const directory = this.getArtifactDirectory(definition);
+            const files = ArtifactFetcher.fetchArtifacts(directory, null, logger);
+            if (!files.length) throw new Error(`No artifacts to deploy found in ${directory}`);
+            return files;
+        });
 
         //Convert artifacts to SfpPackages
         let sfpPackages = await this.generateSfpPackageFromArtifacts(artifacts, logger);

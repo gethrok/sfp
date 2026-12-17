@@ -136,8 +136,11 @@ export default class Patch extends SfpCommand {
         let groupSection = new GroupConsoleLogs('Fetching artifacts').begin();
         SFPLogger.log(COLOR_KEY_MESSAGE('Fetching artifacts'), LoggerLevel.INFO, logger);
         let fetchImpl: FetchImpl = new FetchImpl('artifacts', fetchArtifactScript, scope, npmrcPath, logger);
-        await fetchImpl.fetchArtifacts(releaseDefintions);
-        groupSection.end();
+        try {
+            await fetchImpl.fetchRequiredArtifacts(releaseDefintions);
+        } finally {
+            groupSection.end();
+        }
     }
 
     private async loadReleaseDefintions(releaseDefinitionPaths: []): Promise<ReleaseDefinition[]> {

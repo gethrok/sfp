@@ -4,9 +4,31 @@ import SFPLogger, { Logger, LoggerLevel } from '@flxbl-io/sfp-logger';
 import { globSync } from 'glob';
 import AdmZip = require('adm-zip');
 import semver = require('semver');
-import { extractSync } from 'tar';
+import { extractSync, listSync } from 'tar';
 
 export default class ArtifactFetcher {
+    /** Read the identity stored by SFP without unpacking the source tree. */
+    public static readIdentity(file: string): { name: string; version: string } {
+        let metadata: string;
+        if (path.extname(file) === '.zip') {
+            const folder = path.basename(file).match(/.*sfpowerscripts_artifact/)?.[0];
+            metadata = new AdmZip(file).readAsText(`${folder}/artifact_metadata.json`);
+        } else {
+            listSync({
+                file,
+                onEntry(entry) {
+                    if (entry.path === 'package/artifact_metadata.json') metadata = entry.text();
+                },
+            });
+        }
+        if (!metadata) throw new Error(`Missing artifact_metadata.json in ${file}`);
+        const { package_name: name, package_version_number: version } = JSON.parse(metadata);
+        if (typeof name !== 'string' || typeof version !== 'string') {
+            throw new Error(`Invalid package name or version in ${file}`);
+        }
+        return { name, version };
+    }
+
     /**
      * Decider for which artifact retrieval method to use
      * Returns empty array if no artifacts are found

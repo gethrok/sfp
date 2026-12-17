@@ -75,6 +75,7 @@ export default class Fetch extends SfpCommand {
             );
 
             result = await fetchImpl.fetchArtifacts([releaseDefinition]);
+            if (result.failed.length) process.exitCode = 1;
         } catch (err) {
             if (err instanceof FetchArtifactsError) {
                 result = err.data;
@@ -97,7 +98,10 @@ export default class Fetch extends SfpCommand {
         SFPLogger.printHeaderLine('',COLOR_HEADER,LoggerLevel.INFO);
         SFPLogger.log(`Fetched ${result.success.length} artifacts`);
 
-        if (result.failed.length > 0) console.log(`Failed to fetch ${result.failed.length} artifacts`);
+        if (result.failed.length > 0) {
+            const missing = result.failed.map(({ name, version }) => `${name}@${version}`).join(', ');
+            console.log(`Failed to fetch ${result.failed.length} artifacts: ${missing}`);
+        }
 
         SFPLogger.log(`Elapsed Time: ${new Date(totalElapsedTime).toISOString().substr(11, 8)}`);
         SFPLogger.printHeaderLine('',COLOR_HEADER,LoggerLevel.INFO);

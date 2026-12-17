@@ -5,26 +5,24 @@ export default class GitTags {
     constructor(private git: Git, private sfdx_package: string) {}
 
     /***
-     * Returns list of sorted tags, belonging to package, that are reachable from HEAD and
+     * Returns list of sorted tags, belonging to package, that are reachable from the given commit and
      * follow the first parent on merge commits.
      * If there are no tags, returns empty array
-     * @param sfdx_package
      */
-    async listTagsOnBranch(): Promise<string[]> {
+    async listTagsOnBranch(commit = 'HEAD'): Promise<string[]> {
         let tags: string[] = await this.git.tag([
             `-l`,
             `${this.sfdx_package}_v*`,
             `--sort=creatordate`,
-            `--merged`,
+            `--merged=${commit}`,
         ]);
 
-        if (tags.length > 0) return this.filterTagsAgainstBranch(tags);
+        if (tags.length > 0) return this.filterTagsAgainstBranch(tags, commit);
         else return tags;
     }
 
-    private async filterTagsAgainstBranch(tags: string[]): Promise<string[]> {
-        // Get full-length commit ID's on the current branch, following the first parent on merge commits
-        let commits: string[] = await this.git.log([`--pretty=format:%H`, `--first-parent`]);
+    private async filterTagsAgainstBranch(tags: string[], commit: string): Promise<string[]> {
+        const commits = await this.git.log(['--pretty=format:%H', '--first-parent', commit]);
 
         // Get the tags' associated commit ID
         // Dereference (-d) tags into object IDs

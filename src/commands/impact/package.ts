@@ -1,6 +1,7 @@
 import { Messages } from '@salesforce/core';
 import SfpCommand from '../../SfpCommand';
 import { Stage } from '../../impl/Stage';
+import Git from '../../core/git/Git';
 import SFPLogger, { COLOR_KEY_MESSAGE, ConsoleLogger } from '@flxbl-io/sfp-logger';
 import { Flags } from '@oclif/core';
 import { loglevel } from '../../flags/sfdxflags';
@@ -27,13 +28,21 @@ export default class Package extends SfpCommand {
     private props: ImpactedPackageProps;
 
     async execute(): Promise<any> {
-        // Read Manifest
+        const git = await Git.initiateRepo();
+        let tagBaseline: string;
+        try {
+            tagBaseline = (await git.raw([
+                'rev-parse', '--verify', '--end-of-options', `${this.flags.basebranch}^{commit}`
+            ])).trim();
+        } catch {
+            throw new Error(`Cannot resolve --basebranch '${this.flags.basebranch}' to a commit. Check the ref and fetch it locally.`);
+        }
 
         this.props = {
             currentStage: Stage.BUILD,
-            baseBranch: this.flags.basebranch,
             diffOptions: {
                 useLatestGitTags: true,
+                tagBaseline,
                 skipPackageDescriptorChange: false,
             },
         };

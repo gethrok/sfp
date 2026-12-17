@@ -2,7 +2,7 @@ import * as fs from 'fs-extra';
 import Git from '../../core/git/Git';
 import GitTags from '../../core/git/GitTags';
 import ReleaseDefinition from '../release/ReleaseDefinition';
-import FetchArtifactsError from './FetchArtifactsError';
+import ArtifactFetcher from '../../core/artifacts/ArtifactFetcher';
 import * as rimraf from 'rimraf';
 import FetchArtifactSelector from './FetchArtifactSelector';
 import _ from 'lodash';
@@ -21,6 +21,15 @@ export default class FetchImpl {
         if (!fs.existsSync(artifactDirectory)) fs.mkdirpSync(artifactDirectory);
     }
 
+    /** Consumers that modify an org or repository require the entire release. */
+    public async fetchRequiredArtifacts(releaseDefinitions: ReleaseDefinition[]): Promise<void> {
+        const { failed } = await this.fetchArtifacts(releaseDefinitions);
+        if (failed.length) {
+            const missing = failed.map(({ name, version }) => `${name}@${version}`).join(', ');
+            throw new Error(`Failed to fetch required artifacts: ${missing}`);
+        }
+    }
+
     public async fetchArtifacts(
         releaseDefinitions: ReleaseDefinition[]
     ): Promise<{
@@ -29,24 +38,19 @@ export default class FetchImpl {
     }> {
         const git: Git = await Git.initiateRepo();
 
-        let fetchedArtifacts: { success: ArtifactVersion[]; failed: ArtifactVersion[] } = {
+        const fetchedArtifacts: { success: ArtifactVersion[]; failed: ArtifactVersion[] } = {
             success: [],
             failed: [],
         };
 
-        let allArtifacts: { name: string; version: string }[] = [];
+        const destinations = new Set<string>();
 
-        
         for (const releaseDefinition of releaseDefinitions) {
-            //Each release will be downloaded to specific subfolder inside the provided artifact directory
-            //As each release is a collection of artifacts
-            
             let revisedArtifactDirectory = path.join(
                 this.artifactDirectory,
                 releaseDefinition.release.replace(/[/\\?%*:|"<>]/g, '-')
             );
-            if(releaseDefinition.releaseConfigName)
-            {
+            if (releaseDefinition.releaseConfigName) {
                 revisedArtifactDirectory = path.join(
                     this.artifactDirectory,
                     releaseDefinition.releaseConfigName.replace(/[/\\?%*:|"<>]/g, '-'),
@@ -54,32 +58,52 @@ export default class FetchImpl {
                 );
             }
 
+            // A later definition must never erase the verified output of an earlier one.
+            if (destinations.has(revisedArtifactDirectory)) {
+                throw new Error(`Multiple release definitions use the same artifact directory: ${revisedArtifactDirectory}`);
+            }
+            destinations.add(revisedArtifactDirectory);
             rimraf.sync(revisedArtifactDirectory);
             fs.mkdirpSync(revisedArtifactDirectory);
 
-            let artifactsToDownload: { name: string; version: string }[] = [];
-            //additional sanity to not  repeat download
-            for (let artifactEntry of Object.entries(releaseDefinition.artifacts)) {
-                if (!_.includes(allArtifacts, { name: artifactEntry[0], version: artifactEntry[1] }, 0)) {
-                    allArtifacts.push({ name: artifactEntry[0], version: artifactEntry[1] });
-                    artifactsToDownload.push({ name: artifactEntry[0], version: artifactEntry[1] });
-                }
-            }
-
-            for (let artifact of artifactsToDownload) {
+            const downloaded = new Map<string, string>();
+            for (const [name, version] of Object.entries(releaseDefinition.artifacts)) {
                 try {
-                    await this.fetchAnArtifact(
-                        artifact,
+                    const resolvedVersion = await this.fetchAnArtifact(
+                        { name, version },
                         git,
                         this.scriptPath,
                         this.scope,
                         this.npmrcPath,
                         revisedArtifactDirectory
                     );
-
-                    fetchedArtifacts.success.push(artifact);
+                    downloaded.set(name, resolvedVersion);
                 } catch (error) {
-                    SFPLogger.log(error.message,LoggerLevel.DEBUG,this.logger);
+                    SFPLogger.log(error.message, LoggerLevel.DEBUG, this.logger);
+                    fetchedArtifacts.failed.push({ name, version });
+                }
+            }
+
+            // A successful download process can still leave an empty directory or the wrong archive.
+            const actual = new Map<string, string>();
+            for (const file of ArtifactFetcher.findArtifacts(revisedArtifactDirectory)) {
+                const { name, version } = ArtifactFetcher.readIdentity(file);
+                if (actual.has(name) || !Object.prototype.hasOwnProperty.call(releaseDefinition.artifacts, name)) {
+                    throw new Error(`Unexpected or duplicate artifact ${name}@${version} in ${revisedArtifactDirectory}`);
+                }
+                actual.set(name, version);
+            }
+            for (const [name, expected] of downloaded) {
+                const found = actual.get(name);
+                const artifact = { name, version: releaseDefinition.artifacts[name] };
+                // npm uses 1.2.3-4 for the Salesforce version 1.2.3.4.
+                if (found && found.replace('-', '.') === expected.replace('-', '.')) {
+                    fetchedArtifacts.success.push(artifact);
+                } else {
+                    SFPLogger.log(
+                        `Expected ${name}@${expected} in ${revisedArtifactDirectory}, found ${found ?? 'no archive'}`,
+                        LoggerLevel.ERROR, this.logger
+                    );
                     fetchedArtifacts.failed.push(artifact);
                 }
             }
@@ -145,6 +169,7 @@ export default class FetchImpl {
 
         let artifactFetcher = new FetchArtifactSelector(scriptPath, scope, npmrcPath).getArtifactFetcher();
         artifactFetcher.fetchArtifact(artifact.name, revisedArtifactDirectory, version, false);
+        return version;
     }
 }
 export type ArtifactVersion = {

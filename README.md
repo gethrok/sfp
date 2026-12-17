@@ -89,6 +89,12 @@ docker run --rm sfp-lite:local sfp --version
 
 Run the Release workflow on a branch to verify the package and both images. A pushed tag matching the version in `package.json`, such as `v39.8.1`, publishes the tested tarball to GitHub Packages, attaches it to the GitHub release, and signs the versioned images in GHCR. The workflow uses the fork's GitHub Actions token. To retry publication of an existing tag, run Release on the default branch and enter that tag in `release_tag`.
 
+### CI checks for impact, validation and releases
+
+- `sfp impact package --basebranch origin/main` selects each package's latest eligible tag on the first-parent history of `origin/main` and compares it with `HEAD`. Fetch the base ref, history and package tags before running the command. An unresolved ref fails the command. A package without an eligible tag is marked for build.
+- When ApexLink fails or returns no dependencies after a retry for changed Apex, a diff package falls back to all available package tests. If there are no fallback tests for changed Apex, the build fails unless the package explicitly sets `skipTesting`.
+- `sfp artifacts fetch` exits with a nonzero status on incomplete downloads. `sfp release` and `sfp repo patch` stop before installing dependencies or overwriting modules. Each release directory must contain one SFP archive per requested package, with matching package name and version in `artifact_metadata.json`. The versions `1.2.3.4` and `1.2.3-4` are equivalent. Custom download scripts must write the requested archives even when the script reports success.
+
 ### Scratch-org authentication
 
 Pool and validation output contains org identifiers and ordinary URLs. For a fetched org, use the Salesforce CLI authorization already created in the job and pass its username or alias as the target org. For example, run `sf org open --target-org <username-or-alias>` from the same authorized environment. Configure credentials for separate jobs through your CI secret store.

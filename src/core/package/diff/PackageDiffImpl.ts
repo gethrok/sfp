@@ -14,6 +14,7 @@ export class PackageDiffOptions {
     skipPackageDescriptorChange?: boolean = false;
     //If not set, utlize latest git tags
     useLatestGitTags?:boolean=true;
+    tagBaseline?: string;
     packagesMappedToLastKnownCommitId?: { [p: string]: string };
     pathToReplacementForceIgnore?: string;
     useBranchCompare?: boolean = false; // Compare among branches
@@ -169,7 +170,7 @@ export default class PackageDiffImpl {
 
     private async getLatestTagFromGit(git: Git, sfdx_package: string): Promise<string> {
         const gitTags: GitTags = new GitTags(git, sfdx_package);
-        let tags: string[] = await gitTags.listTagsOnBranch();
+        let tags: string[] = await gitTags.listTagsOnBranch(this.diffOptions?.tagBaseline);
 
         SFPLogger.log('Analysing tags:', LoggerLevel.DEBUG);
         if (tags.length > 10) {
