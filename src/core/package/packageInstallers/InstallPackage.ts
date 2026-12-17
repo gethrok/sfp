@@ -6,7 +6,7 @@ import AssignPermissionSets from '../../permsets/AssignPermissionSets';
 import ScriptExecutor from '../../scriptExecutor/ScriptExecutorHelpers';
 import { Connection } from '@salesforce/core';
 import * as fs from 'fs-extra';
-import FileSystem from '../../utils/FileSystem';
+import { resolveAliasDirectory } from '../resolveAliasDirectory';
 import OrgDetailsFetcher, { OrgDetails } from '../../org/OrgDetailsFetcher';
 import path = require('path');
 import PermissionSetGroupUpdateAwaiter from '../../permsets/PermissionSetGroupUpdateAwaiter';
@@ -132,25 +132,13 @@ export abstract class InstallPackage {
     protected async setPackageDirectoryForPackage() {
         if (this.packageDescriptor.aliasfy) {
             const searchDirectory = path.join(this.sfpPackage.sourceDir, this.packageDescriptor.path);
-            const mergeAliases = isAliasMergeMode(this.packageDescriptor.aliasfy);
-            const files = mergeAliases
-                ? fs.readdirSync(searchDirectory)
-                : FileSystem.readdirRecursive(searchDirectory, true);
             const alias = await this.sfpOrg.getAlias();
-            let aliasDir = files.find(
-                (file) => path.basename(file) === alias && fs.lstatSync(path.join(searchDirectory, file)).isDirectory()
+            const aliasDir = await resolveAliasDirectory(
+                searchDirectory,
+                this.packageDescriptor.aliasfy,
+                alias,
+                async () => (await new OrgDetailsFetcher(this.sfpOrg.getUsername()).getOrgDetails()).isSandbox
             );
-
-            if (
-                !aliasDir &&
-                (mergeAliases || (await new OrgDetailsFetcher(this.sfpOrg.getUsername()).getOrgDetails()).isSandbox)
-            ) {
-                aliasDir = files.find(
-                    (file) =>
-                        path.basename(file) === 'default' &&
-                        fs.lstatSync(path.join(searchDirectory, file)).isDirectory()
-                );
-            }
 
             if (!aliasDir) {
                 throw new Error(

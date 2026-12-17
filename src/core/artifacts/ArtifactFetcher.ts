@@ -36,8 +36,6 @@ export default class ArtifactFetcher {
      * @param sfdx_package
      */
     public static fetchArtifacts(artifactDirectory: string, sfdx_package?: string, logger?: Logger): Artifact[] {
-        let result: Artifact[] = [];
-
         if (!fs.existsSync(artifactDirectory)) {
             throw new Error(`Artifact directory ${path.resolve(artifactDirectory)} does not exist`);
         }
@@ -46,19 +44,27 @@ export default class ArtifactFetcher {
 
         SFPLogger.log(`Artifacts: ${JSON.stringify(artifacts)}`, LoggerLevel.TRACE, logger);
 
-        for (let artifact of artifacts) {
-            let artifactFilePaths: Artifact;
-            if (path.extname(artifact) === '.zip') {
-                artifactFilePaths = ArtifactFetcher.fetchArtifactFilePathsFromZipFile(artifact);
-            } else if (path.extname(artifact) === '.tgz') {
-                artifactFilePaths = ArtifactFetcher.fetchArtifactFilePathsFromTarball(artifact);
-            } else {
-                throw new Error(`Unhandled artifact format ${artifact}, neither tar or zip file`);
-            }
-            result.push(artifactFilePaths);
-        }
+        return artifacts.map(file => this.extractArtifact(file));
+    }
 
-        return result;
+    /** Extract one archive into a caller-owned working directory when supplied. */
+    public static extractArtifact(
+        file: string,
+        destination = path.join('.sfpowerscripts', 'unzippedArtifacts', this.makefolderid(8))
+    ): Artifact {
+        fs.mkdirpSync(destination);
+        let folder: string;
+        if (path.extname(file) === '.zip') {
+            folder = path.basename(file).match(/.*sfpowerscripts_artifact/)?.[0];
+            if (!folder) throw new Error(`Failed to fetch artifact file paths for ${file}`);
+            new AdmZip(file).extractAllTo(destination, true);
+        } else if (path.extname(file) === '.tgz') {
+            folder = 'package';
+            extractSync({ file, cwd: destination });
+        } else {
+            throw new Error(`Unhandled artifact format ${file}, neither tar or zip file`);
+        }
+        return this.fetchArtifactFilePathsFromFolder(path.join(destination, folder, 'artifact_metadata.json'));
     }
 
     /**
@@ -69,71 +75,6 @@ export default class ArtifactFetcher {
         let sourceDirectory = path.join(path.dirname(packageMetadataFilePath), `source`);
 
         let changelogFilePath = path.join(path.dirname(packageMetadataFilePath), `changelog.json`);
-
-        let artifactFilePaths: Artifact = {
-            packageMetadataFilePath: packageMetadataFilePath,
-            sourceDirectoryPath: sourceDirectory,
-            changelogFilePath: changelogFilePath,
-        };
-
-        ArtifactFetcher.existsArtifactFilepaths(artifactFilePaths);
-
-        return artifactFilePaths;
-    }
-
-    /**
-     * Helper method for retrieving ArtifactFilePaths of an artifact zip
-     * @param artifact
-     */
-    private static fetchArtifactFilePathsFromZipFile(artifact: string): Artifact {
-        let unzippedArtifactsDirectory: string = `.sfpowerscripts/unzippedArtifacts/${this.makefolderid(8)}`;
-
-        fs.mkdirpSync(unzippedArtifactsDirectory);
-        let zip = new AdmZip(artifact);
-
-        // Overwrite existing files
-        zip.extractAllTo(unzippedArtifactsDirectory, true);
-
-        let artifactName: string = path.basename(artifact).match(/.*sfpowerscripts_artifact/)?.[0];
-        if (artifactName == null) {
-            throw new Error(`Failed to fetch artifact file paths for ${artifact}`);
-        }
-
-        let packageMetadataFilePath = path.join(unzippedArtifactsDirectory, artifactName, 'artifact_metadata.json');
-
-        let sourceDirectory = path.join(unzippedArtifactsDirectory, artifactName, `source`);
-
-        let changelogFilePath = path.join(unzippedArtifactsDirectory, artifactName, `changelog.json`);
-
-        let artifactFilePaths: Artifact = {
-            packageMetadataFilePath: packageMetadataFilePath,
-            sourceDirectoryPath: sourceDirectory,
-            changelogFilePath: changelogFilePath,
-        };
-
-        ArtifactFetcher.existsArtifactFilepaths(artifactFilePaths);
-
-        return artifactFilePaths;
-    }
-
-    /**
-     * Helper method for retrieving ArtifactFilePaths of a tarball
-     * @param artifact
-     */
-    private static fetchArtifactFilePathsFromTarball(artifact: string): Artifact {
-        let unzippedArtifactsDirectory: string = `.sfpowerscripts/unzippedArtifacts/${this.makefolderid(8)}`;
-        fs.mkdirpSync(unzippedArtifactsDirectory);
-
-        extractSync({
-            file: artifact,
-            cwd: unzippedArtifactsDirectory,
-        });
-
-        let packageMetadataFilePath = path.join(unzippedArtifactsDirectory, 'package', 'artifact_metadata.json');
-
-        let sourceDirectory = path.join(unzippedArtifactsDirectory, 'package', `source`);
-
-        let changelogFilePath = path.join(unzippedArtifactsDirectory, 'package', `changelog.json`);
 
         let artifactFilePaths: Artifact = {
             packageMetadataFilePath: packageMetadataFilePath,

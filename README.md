@@ -95,6 +95,18 @@ Run the Release workflow on a branch to verify the package and both images. A pu
 - When ApexLink fails or returns no dependencies after a retry for changed Apex, a diff package falls back to all available package tests. If there are no fallback tests for changed Apex, the build fails unless the package explicitly sets `skipTesting`.
 - `sfp artifacts fetch` exits with a nonzero status on incomplete downloads. `sfp release` and `sfp repo patch` stop before installing dependencies or overwriting modules. Each release directory must contain one SFP archive per requested package, with matching package name and version in `artifact_metadata.json`. The versions `1.2.3.4` and `1.2.3-4` are equivalent. Custom download scripts must write the requested archives even when the script reports success.
 
+### Detect environment drift
+
+Compare a Salesforce org with the exact SFP artifacts recorded as installed. Place the original ZIPs or npm tarballs in `artifacts/` and replace `production` with your org alias.
+
+```sh
+sfp org drift -o production
+```
+
+Use `--scope mycompany` to fetch missing archives from npm, `--include-unexpected` to check for additional unmanaged components, or `--json --fail-on-drift` for CI. The command leaves the org and checkout unchanged.
+
+See [Environment drift detection](command-docs/org-drift.md) for setup, supported metadata types, example reports, filtering and exit codes.
+
 ### Scratch-org authentication
 
 Pool and validation output contains org identifiers and ordinary URLs. For a fetched org, use the Salesforce CLI authorization already created in the job and pass its username or alias as the target org. For example, run `sf org open --target-org <username-or-alias>` from the same authorized environment. Configure credentials for separate jobs through your CI secret store.

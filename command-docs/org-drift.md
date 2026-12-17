@@ -1,0 +1,106 @@
+# Check an org for metadata drift
+
+Use `sfp org drift` to see which components in a Salesforce org differ from the versions recorded by SFP. Run it before a release to find changes worth reconciling, or in a scheduled CI job to catch changes between releases.
+
+The command reads Salesforce records and retrieves metadata into a temporary directory. It does not deploy, delete, run package hooks, update installation records, or merge retrieved files into your checkout. It removes its temporary directory on success and failure.
+
+## Run your first comparison
+
+1. Authorize the org with the Salesforce CLI. The user needs API access, read access to `SfpowerscriptsArtifact2__c` and its installation fields, and permission to retrieve the metadata being checked.
+2. Locate the **original SFP ZIPs or npm tarballs** from the release. SFP checks each selected installation record against the archive's package name, version and recorded commit, when present. A newly built artifact from the current branch can differ from the installed version.
+3. Run the check. Replace `production` with your org alias or username.
+
+```sh
+sfp org drift -o production --baseline installed --artifactdir ./artifacts
+```
+
+Both `installed` and `./artifacts` are defaults. From the directory containing `artifacts/`, you can shorten the command.
+
+```sh
+sfp org drift -o production
+```
+
+No Salesforce project checkout is required. To see the package versions recorded in the org, run `sfp artifacts query -o production`.
+
+### Fetch missing versions from npm
+
+Configure the registry and credentials for the scope used when publishing your SFP artifacts. The following example looks for local archives first and uses npm for missing versions.
+
+```sh
+sfp org drift -o production --scope mycompany
+```
+
+For a package named `billing` installed at `1.2.3.4`, the command requests `@mycompany/billing_sfpowerscripts_artifact@1.2.3-4` with npm lifecycle scripts disabled. It uses npm's existing configuration. Keep tokens in your CI secret store. A local archive with the right version but a conflicting commit stops the check.
+
+### Narrow the comparison
+
+```sh
+sfp org drift -o uat -p billing,core -t ApexClass,CustomField
+sfp org drift -o production -p env-settings --alias prod
+```
+
+Use package names from the installation records and Salesforce metadata type names. Both lists accept repeated flags or comma-separated values. For environment-specific packages, use the same alias that was used for deployment. `--alias prod` selects the `prod/` folder while the connection still targets `production`. Merge mode can fall back to `default/` in any org. Legacy alias packages only use that fallback in sandboxes. Check the selected folder in the report.
+
+### Look for unexpected components
+
+```sh
+sfp org drift -o production --include-unexpected -t ApexClass,Flow
+```
+
+This adds an inventory request for each selected type, including types with no components in the baseline. By default this covers all supported types. It reports visible, non-namespaced, unmanaged components absent from the baseline. This option requires all installed packages, so it cannot be combined with `--packages`. A component managed outside SFP, excluded by ignore rules, or belonging to a skipped package can appear here. Review ownership before taking action.
+
+## Read the report
+
+This example shows two unchanged components and three findings.
+
+```text
+Installed baseline for production
+  billing@1.2.3.4  4 components
+
+Status      Package   Type          Component           Changed files
+modified    billing   ApexClass     InvoiceService      InvoiceService.cls
+missing     billing   CustomField   Invoice__c.Tax__c
+unexpected  -         Flow          ManualReview
+
+2 unchanged, 1 modified, 1 missing, 1 unexpected, 0 unverified
+```
+
+| Status | Meaning | Suggested action |
+| --- | --- | --- |
+| `modified` | At least one normalized file differs, was added, or was removed within the component. | Compare the named files with the release archive and reconcile intentional edits in source control. |
+| `missing` | Salesforce explicitly reported that a requested member could not be found. | Check the selected org, alias, access and deletion history. |
+| `unexpected` | The optional inventory found a component outside the baseline. | Check ownership and whether the component belongs in a package. |
+| `unverified` | Salesforce omitted a requested member without confirming its absence. | Check retrieval warnings and the user's permissions. The comparison is incomplete. |
+| `unchanged` | The normalized files match. | Counted in the summary only. |
+
+A difference does not identify who made it. Salesforce can add defaults or transform metadata on deployment or retrieval. Prefer reviewing a finding before redeploying anything.
+
+## Use in CI
+
+```sh
+status=0
+sfp org drift -o production --scope mycompany --fail-on-drift --json > drift.json || status=$?
+cat drift.json
+exit "$status"
+```
+
+| Exit code | Meaning |
+| --- | --- |
+| `0` | The check completed. By default, confirmed drift is reported without failing the job. With `--fail-on-drift`, this means there was no confirmed drift. |
+| `1` | The check failed or was incomplete. This takes precedence over confirmed drift. |
+| `2` | The check completed and found drift with `--fail-on-drift` enabled. |
+
+The JSON report has top-level `baseline`, `packages`, `types`, `summary`, `findings`, `warnings`, `complete` and `drift` fields. A failed command can return `error.message` instead. The following jq command extracts modified components from a saved report.
+
+```sh
+jq -r '.findings[]? | select(.status == "modified") | [.package, .type, .fullName] | @tsv' drift.json
+```
+
+## Coverage and limits
+
+- The command requires at least one full source or unlocked artifact. Data, diff and unknown package types are listed as skipped because they lack a complete metadata snapshot. SFP needs a matching archive to identify the package type. If no components match the selected types, the check fails unless you request an inventory with `--include-unexpected`.
+- Supported types are `ApexClass`, `ApexTrigger`, `ApexPage`, `ApexComponent`, `LightningComponentBundle`, `AuraDefinitionBundle`, `CustomField`, `ValidationRule`, `Flow`, `CustomMetadata` and `PermissionSet`. Other types and business data are outside this check.
+- SFP compares metadata by type and full name. It honors the artifact's source ignore rules, normalizes line endings and UTF-8 byte order marks, and ignores XML declarations, indentation and property order. It retains repeated element order for Flows and picklists. Reordered permission entries and custom metadata values are treated as equivalent.
+- Retrieval uses batches of up to 500 components. `--waittime 20` allows 20 minutes per batch instead of the default 10. Salesforce permissions and inventory limits determine what the user can see.
+- An absent or incomplete installation history, multiple archives for one version, or conflicting ownership of a component prevents a reliable baseline. Check the release records and narrow the artifact directory or package selection. Installation records can be stale if a deployment skipped artifact updates.
+- Run `sfp org drift --help` for the available flags.
