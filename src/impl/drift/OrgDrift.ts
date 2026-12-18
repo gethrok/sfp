@@ -5,17 +5,19 @@ import fs from 'fs-extra';
 import groupBy from 'lodash/groupBy';
 import os from 'node:os';
 import path from 'node:path';
-import { changedFiles, key, Member, snapshots, supportedTypes } from './Components';
+import { changedFiles, fileDiff, FileDiff, key, Member, snapshots, supportedTypes } from './Components';
 import { BaselineOptions, BaselinePackage, Expected, installedBaseline, markUnverified } from './InstalledBaseline';
 
 export interface DriftOptions extends BaselineOptions {
     waitMinutes: number;
+    showDiff?: boolean;
 }
 
 export interface Finding extends Member {
     status: 'modified' | 'missing' | 'unexpected' | 'unverified';
     package?: string;
     files?: string[];
+    diffs?: FileDiff[];
 }
 
 export interface DriftReport {
@@ -29,13 +31,13 @@ export interface DriftReport {
     drift: boolean;
 }
 
-async function compareBatch(org: Org, batch: Expected[], output: string, waitMinutes: number, report: DriftReport) {
+async function compareBatch(org: Org, batch: Expected[], output: string, options: DriftOptions, report: DriftReport) {
     // Use member names only. Passing source-backed members could merge a retrieve into the baseline.
     const request = new ComponentSet(batch.map(({ type, fullName }) => ({ type, fullName })));
     const retrieve = await request.retrieve({
         usernameOrConnection: org.getConnection(), output, merge: false, suppressEvents: true,
     });
-    const result = await retrieve.pollStatus({ timeout: Duration.minutes(waitMinutes) });
+    const result = await retrieve.pollStatus({ timeout: Duration.minutes(options.waitMinutes) });
     if (!result.response.done || !result.response.success) {
         throw new Error(`Salesforce metadata retrieval ${result.response.id} did not succeed (${result.response.status}).`);
     }
@@ -59,27 +61,30 @@ async function compareBatch(org: Org, batch: Expected[], output: string, waitMin
             report.findings.push({ ...member, status });
         } else {
             const files = changedFiles(expected, retrieved);
-            if (files.length) report.findings.push({ ...member, status: 'modified', files });
-            else report.summary.unchanged++;
+            if (files.length) {
+                const finding: Finding = { ...member, status: 'modified', files };
+                if (options.showDiff) finding.diffs = files.map(file => fileDiff(expected, retrieved, file));
+                report.findings.push(finding);
+            } else report.summary.unchanged++;
         }
     }
 }
 
-async function compareMembers(org: Org, members: Expected[], temp: string, waitMinutes: number, report: DriftReport) {
+async function compareMembers(org: Org, members: Expected[], temp: string, options: DriftOptions, report: DriftReport) {
     for (let i = 0; i < members.length; i += 500) {
         const output = fs.mkdtempSync(path.join(temp, 'retrieve-'));
-        await compareBatch(org, members.slice(i, i + 500), output, waitMinutes, report);
+        await compareBatch(org, members.slice(i, i + 500), output, options, report);
     }
 }
 
-async function comparePackages(org: Org, members: Expected[], temp: string, waitMinutes: number, report: DriftReport) {
+async function comparePackages(org: Org, members: Expected[], temp: string, options: DriftOptions, report: DriftReport) {
     const groups = groupBy(members, 'package');
     for (const pkg of report.packages) {
         if (!pkg.components) continue;
         // Publish findings only once every batch for this package has succeeded.
         const partial: DriftReport = { ...report, findings: [], warnings: [], summary: { ...report.summary, unchanged: 0 } };
         try {
-            await compareMembers(org, groups[pkg.name], temp, waitMinutes, partial);
+            await compareMembers(org, groups[pkg.name], temp, options, partial);
         } catch (error) {
             markUnverified(pkg, error);
             continue;
@@ -121,9 +126,9 @@ export async function detectDrift(org: Org, options: DriftOptions): Promise<Drif
             findings: [], warnings: [], complete: true, drift: false,
         };
         if (options.ignoreErrors) {
-            await comparePackages(org, members, temp, options.waitMinutes, report);
+            await comparePackages(org, members, temp, options, report);
         } else {
-            await compareMembers(org, members, temp, options.waitMinutes, report);
+            await compareMembers(org, members, temp, options, report);
         }
         const unverified = packages.filter(pkg => pkg.status === 'unverified');
         for (const pkg of unverified) {

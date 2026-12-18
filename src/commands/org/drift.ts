@@ -1,6 +1,7 @@
 import { Command, Flags } from '@oclif/core';
 import { Org } from '@salesforce/core';
 import Table from 'cli-table';
+import { stripVTControlCharacters } from 'node:util';
 import { supportedTypes } from '../../impl/drift/Components';
 import { detectDrift, DriftReport } from '../../impl/drift/OrgDrift';
 import { ZERO_BORDER_TABLE } from '../../ui/TableConstants';
@@ -12,6 +13,7 @@ export default class Drift extends Command {
         'sfp org drift -o production --baseline installed --artifactdir artifacts',
         'sfp org drift -o uat --scope mycompany -p billing -t ApexClass,CustomField --json --fail-on-drift',
         'sfp org drift -o production --scope mycompany --ignore-errors --json',
+        'sfp org drift -o production --scope mycompany -p billing --show-diff',
     ];
     public static flags = {
         targetorg: Flags.string({ char: 'o', aliases: ['targetusername', 'target-org', 'u'], required: true,
@@ -30,6 +32,8 @@ export default class Drift extends Command {
         alias: Flags.string({ description: 'Override the target org alias when selecting aliasfy folders.' }),
         waittime: Flags.integer({ default: 10, min: 1, description: 'Minutes to wait per metadata retrieval.' }),
         'include-unexpected': Flags.boolean({ description: 'List unmanaged org components outside the baseline for selected types.' }),
+        'show-diff': Flags.boolean({ aliases: ['diff'],
+            description: 'Include unified diffs from installed files to org files. May expose sensitive source and metadata.' }),
         'fail-on-drift': Flags.boolean({ description: 'Exit with code 2 on confirmed drift. Incomplete checks exit with code 1.' }),
     };
 
@@ -41,6 +45,7 @@ export default class Drift extends Command {
         const report = await detectDrift(org, {
             alias: flags.alias ?? targetAlias, artifactDir: flags.artifactdir, scope: flags.scope, packages: flags.packages,
             excludePackages: flags['exclude-packages'], ignoreErrors: flags['ignore-errors'],
+            showDiff: flags['show-diff'],
             types: flags.types ?? supportedTypes, includeUnexpected: flags['include-unexpected'], waitMinutes: flags.waittime,
         });
         if (!this.jsonEnabled()) this.printReport(flags.targetorg, report);
@@ -66,6 +71,13 @@ export default class Drift extends Command {
                 table.push([finding.status, finding.package ?? '-', finding.type, finding.fullName, finding.files?.join(', ') ?? '']);
             }
             this.log(table.toString());
+            for (const finding of report.findings) {
+                if (!finding.diffs?.length) continue;
+                this.log(`\n${finding.package} / ${finding.type} / ${finding.fullName}`);
+                for (const diff of finding.diffs) {
+                    this.log(stripVTControlCharacters('patch' in diff ? diff.patch : `${diff.file}: ${diff.omitted}`));
+                }
+            }
         }
         for (const warning of report.warnings) this.log(`Warning: ${warning}`);
         this.log('Components: ' + Object.entries(report.summary).map(([name, count]) => `${count} ${name}`).join(', '));

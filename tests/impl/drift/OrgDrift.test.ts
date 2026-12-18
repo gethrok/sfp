@@ -123,6 +123,104 @@ it('normalizes XML formatting, declaration, property order, BOM and line endings
     expect((await detectDrift(org, options)).findings[0].files).toEqual(['Hello.cls-meta.xml']);
 });
 
+it('ignores trailing whitespace at the end of Apex source and distinguishes class and metadata edits', async () => {
+    const body = "public class Hello { String label = 'NF Sequence'; }";
+    const source = (text: string, metadata = apex) => ({
+        'classes/Hello.cls': text, 'classes/Hello.cls-meta.xml': metadata,
+    });
+    baseline(source(body + '\n'));
+    for (const ending of ['', ' \r\n\r\n']) {
+        live(source(body + ending));
+        expect(await detectDrift(org, options)).toMatchObject({ drift: false, complete: true, summary: { unchanged: 1 } });
+    }
+
+    const changedBody = body.replace('NF Sequence', 'NF  Sequence');
+    const changedMetadata = apex.replace('64.0', '63.0');
+    live(source(body, changedMetadata));
+    expect((await detectDrift(org, options)).findings[0].files).toEqual(['Hello.cls-meta.xml']);
+    live(source(changedBody));
+    expect((await detectDrift(org, options)).findings[0].files).toEqual(['Hello.cls']);
+    live(source(changedBody, changedMetadata));
+    expect((await detectDrift(org, options)).findings[0].files).toEqual(['Hello.cls', 'Hello.cls-meta.xml']);
+});
+
+it('shows installed-to-org unified diffs only on request, preserving whitespace inside Apex literals', async () => {
+    const body = "public class Hello {\n    String label = 'NF Sequence';\n}\n";
+    baseline({ ...classes, 'classes/Hello.cls': body });
+    live({
+        'classes/Hello.cls': body.replace('NF Sequence', 'NF  Sequence').replace(/\n/g, '\r\n'),
+        'classes/Hello.cls-meta.xml': apex.replace('64.0', '63.0'),
+    });
+    jest.spyOn(Org, 'create').mockResolvedValue(org);
+    const summaryOnly = await runDriftCommand('uat');
+    expect(summaryOnly.findings[0]).not.toHaveProperty('diffs');
+    expect(JSON.stringify(summaryOnly)).not.toContain('Sequence');
+    const report = await runDriftCommand('uat', { 'show-diff': true });
+    expect(report.summary).toEqual(summaryOnly.summary);
+    expect(report.findings[0].diffs).toEqual([
+        { file: 'Hello.cls', patch: expect.stringContaining('--- installed/Hello.cls\n+++ org/Hello.cls\n@@ -1,3 +1,3 @@') },
+        { file: 'Hello.cls-meta.xml', patch: expect.stringContaining('-  <apiVersion>64.0</apiVersion>\n+  <apiVersion>63.0</apiVersion>') },
+    ]);
+    expect(report.findings[0].diffs[0]).toMatchObject({
+        patch: expect.stringContaining("-    String label = 'NF Sequence';\n+    String label = 'NF  Sequence';"),
+    });
+    expect(JSON.stringify(report)).not.toContain(dir);
+});
+
+it('renders added and deleted bundle files without including unchanged files', async () => {
+    const bundle = {
+        'lwc/example/example.js': 'export default class Example {}',
+        'lwc/example/example.js-meta.xml': `<LightningComponentBundle ${namespace}><apiVersion>64.0</apiVersion></LightningComponentBundle>`,
+    };
+    baseline({ ...bundle, 'lwc/example/example.css': 'div { color: red; }\n' });
+    live({ ...bundle, 'lwc/example/example.html': '<template>Added</template>\n' });
+    const report = await detectDrift(org, { ...options, showDiff: true, ignoreErrors: true });
+    expect(report.findings[0].diffs).toEqual([
+        { file: 'example.css', patch: expect.stringContaining('--- installed/example.css\n+++ /dev/null\n@@ -1,1 +0,0 @@\n-div') },
+        { file: 'example.html', patch: expect.stringContaining('--- /dev/null\n+++ org/example.html\n@@ -0,0 +1,1 @@\n+<template>') },
+    ]);
+});
+
+it('keeps a confirmed finding when its diff is too large to include', async () => {
+    baseline(classes);
+    live({ ...classes, 'classes/Hello.cls': 'public class Hello {} //' + 'x'.repeat(65536) });
+    const report = await detectDrift(org, { ...options, showDiff: true });
+    expect(report).toMatchObject({ complete: true, drift: true, summary: { modified: 1 } });
+    expect(report.findings[0].diffs).toEqual([{ file: 'Hello.cls', omitted: expect.stringContaining('64 KiB') }]);
+});
+
+it('treats omitted CustomField.deprecated as false while retaining real field changes', async () => {
+    const definition = `<fullName>SampleHeader__c</fullName>
+        <description>A sample header of the request</description>
+        <inlineHelpText>A sample header of the request</inlineHelpText>
+        <label>Sample Header</label><length>131000</length>
+        <trackHistory>false</trackHistory><trackTrending>false</trackTrending>
+        <type>LongTextArea</type><visibleLines>10</visibleLines>`;
+    const fieldPath = 'objects/ApiEndpoint__c/fields/SampleHeader__c.field-meta.xml';
+    const packaged = (xml: string) => baseline({
+        'objects/ApiEndpoint__c/ApiEndpoint__c.object-meta.xml': '<CustomObject><label>API Endpoint</label></CustomObject>',
+        [fieldPath]: `<CustomField ${namespace}>${xml}</CustomField>`,
+    });
+    const retrieved = (xml: string) => live({
+        'objects/ApiEndpoint__c.object': `<CustomObject ${namespace}><fields>${xml}</fields></CustomObject>`,
+    });
+    const explicit = definition.replace('</fullName>', '</fullName><deprecated>false</deprecated>');
+    packaged(definition);
+    retrieved(explicit);
+    expect(await detectDrift(org, options)).toMatchObject({ complete: true, drift: false, summary: { unchanged: 1 } });
+
+    for (const changed of [explicit.replace('false</deprecated>', 'true</deprecated>'), explicit.replace('131000', '130000')]) {
+        retrieved(changed);
+        expect((await detectDrift(org, options)).findings).toEqual([
+            expect.objectContaining({ status: 'modified', type: 'CustomField', fullName: 'ApiEndpoint__c.SampleHeader__c' }),
+        ]);
+    }
+
+    packaged(explicit);
+    retrieved(definition);
+    expect((await detectDrift(org, options)).summary.unchanged).toBe(1);
+});
+
 it('detects changed and added files in a Lightning bundle', async () => {
     const bundle = {
         'lwc/example/example.js': 'export default class Example {}',

@@ -2,7 +2,8 @@ import { ComponentSet, SourceComponent } from '@salesforce/source-deploy-retriev
 import { createHash } from 'node:crypto';
 import { readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
-import { XMLParser, XMLValidator } from 'fast-xml-parser';
+import { XMLBuilder, XMLParser, XMLValidator } from 'fast-xml-parser';
+import { createTwoFilesPatch, FILE_HEADERS_ONLY } from 'diff';
 
 export const supportedTypes = [
     'ApexClass', 'ApexTrigger', 'ApexPage', 'ApexComponent', 'LightningComponentBundle', 'AuraDefinitionBundle',
@@ -15,8 +16,10 @@ export interface Member {
 }
 
 export interface Snapshot extends Member {
-    files: Map<string, string>;
+    files: Map<string, { hash: string; path: string }>;
 }
+
+export type FileDiff = { file: string; patch: string } | { file: string; omitted: string };
 
 export const key = ({ type, fullName }: Member) => `${type}:${fullName}`;
 
@@ -26,6 +29,7 @@ const parser = new XMLParser({
     parseTagValue: false,
     trimValues: false,
 });
+const builder = new XMLBuilder({ ignoreAttributes: false, format: true });
 
 // Keep meaningful text, attributes and ordered collections (e.g. picklist values and Flow rules).
 function canonical(value: unknown, unordered: boolean): unknown {
@@ -41,24 +45,30 @@ function canonical(value: unknown, unordered: boolean): unknown {
         .map(([name, item]) => [name, canonical(item, unordered)]));
 }
 
-function fingerprint(file: string, type: string): string {
-    let source = readFileSync(file, 'utf8').replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
+function normalizedSource(file: string, type: string, forDisplay = false): string {
+    const source = readFileSync(file, 'utf8').replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
     if (file.endsWith('-meta.xml')) {
         if (XMLValidator.validate(source) !== true) throw new Error(`Invalid metadata XML in ${path.basename(file)}`);
-        source = JSON.stringify(canonical(parser.parse(source), type === 'PermissionSet' || type === 'CustomMetadata'));
+        const xml = parser.parse(source);
+        // A retrieve can add this flag to fields whose installed source omits it.
+        if (type === 'CustomField' && xml.CustomField?.deprecated === 'false') delete xml.CustomField.deprecated;
+        const normalized = canonical(xml, type === 'PermissionSet' || type === 'CustomMetadata');
+        return forDisplay ? builder.build(normalized) : JSON.stringify(normalized);
     }
-    return createHash('sha256').update(source).digest('hex');
+    if (type === 'ApexClass' && file.endsWith('.cls')) return source.trimEnd() + '\n';
+    return source;
 }
 
 function snapshot(component: SourceComponent): Snapshot {
     const type = component.type.name;
-    const files = new Map<string, string>();
+    const files: Snapshot['files'] = new Map();
     const bundle = component.content && statSync(component.content).isDirectory();
     const paths = component.walkContent();
     if (component.xml) paths.push(component.xml);
     for (const file of new Set(paths)) {
         const name = bundle ? path.relative(component.content, file).split(path.sep).join('/') : path.basename(file);
-        files.set(name, fingerprint(file, type));
+        const hash = createHash('sha256').update(normalizedSource(file, type)).digest('hex');
+        files.set(name, { hash, path: file });
     }
     if (!files.size) throw new Error(`No source files for ${type} ${component.fullName}`);
     return { type, fullName: component.fullName, files };
@@ -83,5 +93,26 @@ export function snapshots(set: ComponentSet, types: string[]): Map<string, Snaps
 
 export function changedFiles(expected: Snapshot, actual: Snapshot): string[] {
     const names = new Set([...expected.files.keys(), ...actual.files.keys()]);
-    return [...names].filter(name => expected.files.get(name) !== actual.files.get(name)).sort();
+    return [...names].filter(name => expected.files.get(name)?.hash !== actual.files.get(name)?.hash).sort();
+}
+
+// Read source again only for changed files, while the temporary directories still exist.
+export function fileDiff(expected: Snapshot, actual: Snapshot, file: string): FileDiff {
+    const before = expected.files.get(file);
+    const after = actual.files.get(file);
+    try {
+        const patch = createTwoFilesPatch(
+            before ? `installed/${file}` : '/dev/null', after ? `org/${file}` : '/dev/null',
+            before ? normalizedSource(before.path, expected.type, true) : '',
+            after ? normalizedSource(after.path, actual.type, true) : '',
+            undefined, undefined, { headerOptions: FILE_HEADERS_ONLY, context: 3, maxEditLength: 2000 }
+        );
+        if (patch === undefined || Buffer.byteLength(patch) > 65536) {
+            return { file, omitted: 'Diff exceeds 2,000 edited lines or 64 KiB.' };
+        }
+        return { file, patch };
+    } catch {
+        // A display failure must not discard a confirmed finding or reveal temporary paths.
+        return { file, omitted: 'Could not render the file diff.' };
+    }
 }

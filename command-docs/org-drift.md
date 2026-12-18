@@ -105,6 +105,35 @@ Components: 2 unchanged, 1 modified, 1 missing, 1 unexpected, 0 unverified
 
 A difference does not identify who made it. Salesforce can add defaults or transform metadata on deployment or retrieval. Prefer reviewing a finding before redeploying anything.
 
+### See which lines changed
+
+Use `--show-diff` to print unified diffs after the findings table. Limit the comparison to a package or metadata type to reduce the amount of source displayed.
+
+```sh
+sfp org drift -o production --scope mycompany -p billing -t ApexClass --show-diff
+```
+
+```diff
+--- installed/InvoiceService.cls
++++ org/InvoiceService.cls
+@@ -1,3 +1,3 @@
+ public class InvoiceService {
+-    private static final Integer BATCH_SIZE = 25;
++    private static final Integer BATCH_SIZE = 50;
+ }
+```
+
+Lines starting with `-` come from the installed artifact. Lines starting with `+` come from the org. Hunk headers give the start line and line count on each side. SFP shows up to three lines of context on each side of a change. For files added or removed within a component, `/dev/null` marks the absent side. XML is normalized and formatted for comparison, so its line numbers refer to the displayed XML.
+
+With `--json --show-diff`, each modified finding includes a `diffs` array with a `file` and a `patch` for each changed file. A diff that exceeds 2,000 edited lines or 64 KiB, or cannot be rendered, has an `omitted` explanation instead of a patch. The finding and exit code are unaffected. Whole components reported as missing, unexpected or unverified have no file diffs.
+
+```sh
+sfp org drift -o production --scope mycompany -p billing --show-diff --json > drift.json
+jq -r '.findings[]? | select(.fullName == "InvoiceService") | .diffs[]? | .patch // .omitted' drift.json
+```
+
+**Diffs can contain sensitive source code and metadata values.** Source excerpts are off by default. Restrict access to reports that contain them and avoid printing the full JSON in CI logs.
+
 ## Use in CI
 
 ```sh
@@ -131,6 +160,8 @@ jq -r '.findings[]? | select(.status == "modified") | [.package, .type, .fullNam
 - The command requires at least one full source or unlocked artifact. Data, diff and unknown package types are listed as skipped because they lack a complete metadata snapshot. SFP needs a matching archive to identify the package type. If no components match the selected types, the check fails unless you request an inventory with `--include-unexpected`.
 - Supported types are `ApexClass`, `ApexTrigger`, `ApexPage`, `ApexComponent`, `LightningComponentBundle`, `AuraDefinitionBundle`, `CustomField`, `ValidationRule`, `Flow`, `CustomMetadata` and `PermissionSet`. Other types and business data are outside this check.
 - SFP compares metadata by type and full name. It honors the artifact's source ignore rules, normalizes line endings and UTF-8 byte order marks, and ignores XML declarations, indentation and property order. It retains repeated element order for Flows and picklists. Reordered permission entries and custom metadata values are treated as equivalent.
+- For `CustomField`, SFP treats an omitted `deprecated` element and `<deprecated>false</deprecated>` as equivalent. A change to or from `true` still counts as drift.
+- For `ApexClass`, SFP ignores trailing whitespace at the end of the `.cls` file. It compares the class body and `.cls-meta.xml` separately. Check `findings[].files` to see which file changed.
 - Retrieval uses batches of up to 500 components. `--waittime 20` allows 20 minutes per batch instead of the default 10. Salesforce permissions and inventory limits determine what the user can see.
 - An absent or incomplete installation history, multiple archives for one version, or conflicting ownership of a component prevents a reliable baseline. Check the release records and narrow the artifact directory or package selection. Installation records can be stale if a deployment skipped artifact updates.
 - Run `sfp org drift --help` for the available flags.
