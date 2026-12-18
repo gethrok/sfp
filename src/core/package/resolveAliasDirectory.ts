@@ -3,19 +3,33 @@ import path from 'node:path';
 import FileSystem from '../utils/FileSystem';
 import { isAliasMergeMode } from './SfpPackage';
 
-/** Resolve an artifact's environment folder using the same rules for installation and drift checks. */
+/** Original packages group aliases under main/. Older flat packages keep them at the root. */
+export function getAliasRoot(packageDirectory: string): string {
+    const main = path.join(packageDirectory, 'main');
+    return fs.lstatSync(main, { throwIfNoEntry: false })?.isDirectory() ? main : packageDirectory;
+}
+
+/** Installation and drift both need the selected path relative to the package directory. */
 export async function resolveAliasDirectory(
     root: string,
     aliasfy: boolean | { mergeMode: boolean },
     alias: string | undefined,
     isSandbox: () => Promise<boolean>
 ): Promise<string | undefined> {
+    const aliasRoot = getAliasRoot(root);
     const merged = isAliasMergeMode(aliasfy);
-    const files = merged ? fs.readdirSync(root) : FileSystem.readdirRecursive(root, true);
-    const findFolder = (name: string) => files.find(file =>
-        path.basename(file) === name && fs.lstatSync(path.join(root, file)).isDirectory()
-    );
-    const match = alias && findFolder(alias);
-    if (match) return match;
-    return (merged || await isSandbox()) ? findFolder('default') : undefined;
+    const folders = fs.readdirSync(aliasRoot, { withFileTypes: true })
+        .filter(entry => entry.isDirectory())
+        .map(entry => entry.name);
+
+    let selected = folders.find(name => name === alias);
+    if (!selected && !merged && alias) {
+        // Classic packages also allow aliases nested below a custom directory.
+        selected = FileSystem.readdirRecursive(aliasRoot, true).find(file =>
+            path.basename(file) === alias && fs.lstatSync(path.join(aliasRoot, file)).isDirectory()
+        );
+    }
+    // A sibling alias's own main/default metadata must never become the fallback.
+    if (!selected && (merged || await isSandbox())) selected = folders.find(name => name === 'default');
+    return selected && path.relative(root, path.join(aliasRoot, selected));
 }

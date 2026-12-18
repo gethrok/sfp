@@ -57,7 +57,9 @@ The above also considers backward compatibility for existing users.
 
 ### Opt-in merge mode for source packages
 
-With `"aliasfy": { "mergeMode": true }`, sfp copies missing files from the top-level `default/` folder into each sibling alias folder when building an artifact. Installation uses the matching top-level alias or falls back to `default/` for any org type. An alias can override individual files within a metadata component.
+With `"aliasfy": { "mergeMode": true }`, sfp uses the original `main/<alias>/` structure above. For packages without `main/`, it uses the package directory itself to support the earlier flat layout. Build, installation, drift detection and pool preparation use the same directory.
+
+At build time sfp copies missing files from `default/` into each sibling alias folder in the artifact. An alias can override individual files within a metadata component. Installation and drift detection select the matching alias or fall back to the shared `default/` for any org type, including production.
 
 Pool preparation skips merge-mode packages without `default/` and external dependencies used only by those packages. During installation and validation, sfp uses the selected alias and the effective deployment ignore rules to determine which metadata and Apex tests apply.
 

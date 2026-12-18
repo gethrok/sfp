@@ -25,6 +25,7 @@ import ProjectConfig from '../../../src/core/project/ProjectConfig';
 import { PoolConfig } from '../../../src/core/scratchorg/pool/PoolConfig';
 import DeployImpl, { DeploymentMode } from '../../../src/impl/deploy/DeployImpl';
 import ImpactedPackagesResolver from '../../../src/impl/impact/ImpactedPackagesResolver';
+import { installedBaseline } from '../../../src/impl/drift/InstalledBaseline';
 import BuildImpl from '../../../src/impl/parallelBuilder/BuildImpl';
 import PrepareImpl from '../../../src/impl/prepare/PrepareImpl';
 import PrepareOrgJob from '../../../src/impl/prepare/PrepareOrgJob';
@@ -183,6 +184,68 @@ describe('aliasfy merge mode', () => {
             .toEqual(['SharedTest', 'UatTest']);
     });
 
+    it('builds, deploys and checks the same main/<alias> contents from a packaged artifact', async () => {
+        writeProject({ mergeMode: true });
+        const putClass = (alias: string, name: string, body = '') => {
+            const file = path.join(packagePath, 'main', alias, 'classes', name + '.cls');
+            fs.outputFileSync(file, `public class ${name} { ${body} }`);
+            fs.writeFileSync(file + '-meta.xml',
+                '<ApexClass xmlns="http://soap.sforce.com/2006/04/metadata"><apiVersion>63.0</apiVersion><status>Active</status></ApexClass>');
+        };
+        putClass('default', 'Shared');
+        putClass('default', 'Settings', 'String shared;');
+        putClass('efh-prod', 'Settings', 'String overrideValue;');
+        putClass('other', 'OtherOnly');
+        jest.spyOn(GeneratePackageChangelog.prototype, 'exec').mockResolvedValue({
+            name: packageName, from: '', to: '', commits: [],
+        });
+
+        const built = await SfpPackageBuilder.buildPackageFromProjectDirectory(logger, project, packageName);
+        await ArtifactGenerator.generateArtifact(built, project, 'artifacts');
+        const [artifact] = ArtifactFetcher.fetchArtifacts('artifacts');
+        const read = await SfpPackageBuilder.buildPackageFromArtifact(artifact, logger);
+        const main = path.join(packagePath, 'main');
+        const efh = path.join(main, 'efh-prod');
+        expect(fs.existsSync(path.join(efh, 'classes/Shared.cls'))).toBe(false);
+        expect(fs.readFileSync(path.join(read.sourceDir, efh, 'classes/Settings.cls'), 'utf8')).toContain('overrideValue');
+        expect(fs.readFileSync(path.join(read.sourceDir, main, 'other/classes/Settings.cls'), 'utf8')).toContain('String shared');
+        expect(await installer(read, 'efh-prod').selectPackageDirectory(read)).toBe(efh);
+        expect(await installer(read, 'unknown').selectPackageDirectory(read)).toBe(path.join(main, 'default'));
+
+        const deploy = mockSourceDeployment();
+        const installation = await SfpPackageInstaller.installPackage(logger, read, targetOrg('efh-prod'), installationOptions());
+        expect(installation.result).toBe(PackageInstallationStatus.Succeeded);
+        const deployed = deploy.mock.contexts[0]['componentSet'].getSourceComponents().toArray()
+            .map(component => component.fullName).sort();
+        expect(deployed).toEqual(['Settings', 'Shared']);
+
+        const org = targetOrg('efh-prod');
+        jest.spyOn(org, 'getConnection').mockReturnValue({
+            query: async () => ({ done: true, records: [{ Name: packageName, Version__c: read.versionNumber }] }),
+        } as any);
+        const baseline = await installedBaseline(org, {
+            alias: 'efh-prod', artifactDir: 'artifacts', types: ['ApexClass'],
+        }, project);
+        expect(baseline.packages[0].folder).toBe(path.join('main', 'efh-prod'));
+        expect([...baseline.expected.values()].map(item => item.fullName).sort()).toEqual(deployed);
+    });
+
+    it('keeps main/ separate from directories at the package root', async () => {
+        writeProject({ mergeMode: true });
+        addPermission('default', 'Outside', 'Outside main');
+        addPermission('uat', 'OutsideUat', 'Outside main');
+        addPermission('main/default', 'Shared', 'Shared');
+        addPermission('main/uat', 'UatOnly', 'UAT');
+
+        const built = await SfpPackageBuilder.buildPackageFromProjectDirectory(logger, project, packageName);
+        built.sourceDir = built.workingDirectory;
+        expect(await installer(built, 'uat').selectPackageDirectory(built)).toBe(path.join(packagePath, 'main/uat'));
+        expect(await installer(built, 'other').selectPackageDirectory(built)).toBe(path.join(packagePath, 'main/default'));
+        expect(fs.existsSync(permission(built.sourceDir, 'main/uat', 'Shared'))).toBe(true);
+        expect(fs.existsSync(permission(built.sourceDir, 'main/uat', 'Outside'))).toBe(false);
+        expect(fs.existsSync(permission(built.sourceDir, 'uat', 'Shared'))).toBe(false);
+    });
+
     it('passes the installed alias Apex tests and coverage targets to validation', async () => {
         writeProject({ mergeMode: true });
         addApexTest('default', 'SharedTest');
@@ -315,19 +378,22 @@ describe('aliasfy merge mode', () => {
         expect(built).toMatchObject(packageTracking);
     });
 
-    it('preserves ordinary aliasfy without merging and limits its fallback to sandboxes', async () => {
+    it.each(['', 'main'])('keeps classic aliases separate and limits fallback to sandboxes (root: "%s")', async root => {
         writeProject(true);
-        addPermission('default', 'Shared', 'Shared label');
-        addPermission('uat', 'UatOnly', 'UAT label');
+        const shared = path.join(root, 'default');
+        const uat = path.join(root, 'uat');
+        addPermission(shared, 'Shared', 'Shared label');
+        addPermission(uat, 'UatOnly', 'UAT label');
 
         const built = await SfpPackageBuilder.buildPackageFromProjectDirectory(logger, project, packageName);
         built.sourceDir = built.workingDirectory;
-        expect(fs.existsSync(permission(built.sourceDir, 'uat', 'Shared'))).toBe(false);
+        expect(fs.existsSync(permission(built.sourceDir, uat, 'Shared'))).toBe(false);
+        expect(await installer(built, 'uat').selectPackageDirectory(built)).toBe(path.join(packagePath, uat));
 
         const orgDetails = jest.spyOn(OrgDetailsFetcher.prototype, 'getOrgDetails');
         orgDetails.mockResolvedValueOnce({ isSandbox: true } as OrgDetails);
         orgDetails.mockResolvedValueOnce({ isSandbox: false } as OrgDetails);
-        expect(await installer(built, 'other').selectPackageDirectory(built)).toBe(path.join(packagePath, 'default'));
+        expect(await installer(built, 'other').selectPackageDirectory(built)).toBe(path.join(packagePath, shared));
         await expect(installer(built, 'other').selectPackageDirectory(built)).rejects.toThrow('does not have an alias');
     });
 
@@ -352,13 +418,13 @@ describe('aliasfy merge mode', () => {
         expect(fs.readFileSync(path.join(prodBundle, 'customerWidget.js-meta.xml'), 'utf8')).toBe(metadata);
     });
 
-    it('accepts a matching alias without a default and rejects a missing alias and default', async () => {
+    it.each(['', 'main'])('accepts an alias without a default and skips it during prepare (root: "%s")', async root => {
         writeProject({ mergeMode: true });
-        addPermission('uat', 'UatOnly', 'UAT label');
+        addPermission(path.join(root, 'uat'), 'UatOnly', 'UAT label');
 
         const built = await SfpPackageBuilder.buildPackageFromProjectDirectory(logger, project, packageName);
         built.sourceDir = built.workingDirectory;
-        expect(await installer(built, 'uat').selectPackageDirectory(built)).toBe(path.join(packagePath, 'uat'));
+        expect(await installer(built, 'uat').selectPackageDirectory(built)).toBe(path.join(packagePath, root, 'uat'));
         await expect(installer(built, 'other').selectPackageDirectory(built)).rejects.toThrow('does not have an alias');
 
         const props = {
@@ -383,7 +449,7 @@ describe('aliasfy merge mode', () => {
             .rejects.toThrow('only supported for source packages');
     });
 
-    it('excludes alias-only packages from prepare even when a build collection references them', async () => {
+    it.each(['', 'main'])('selects only packages with a shared default for prepare (root: "%s")', async root => {
         const projectConfig = {
             packageDirectories: [
                 {
@@ -395,8 +461,8 @@ describe('aliasfy merge mode', () => {
             ],
         };
         fs.writeJsonSync('sfdx-project.json', projectConfig);
-        fs.ensureDirSync('merged/default');
-        fs.ensureDirSync('alias-only/uat/main/default');
+        fs.ensureDirSync(path.join('merged', root, 'default'));
+        fs.ensureDirSync(path.join('alias-only', root, 'uat/main/default'));
         jest.spyOn(PackageDiffImpl.prototype, 'exec').mockResolvedValue({ isToBeBuilt: true, reason: 'changed' });
 
         const builder = new BuildImpl({

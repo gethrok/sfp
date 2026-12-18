@@ -1,6 +1,7 @@
 import { lstatSync } from 'node:fs';
 import path from 'node:path';
 import { isAliasMergeMode, PackageType } from './SfpPackage';
+import { getAliasRoot } from './resolveAliasDirectory';
 
 interface PackageDirectory {
     path: string;
@@ -17,7 +18,8 @@ export default function isPackageEligibleForPrepare(
     if (!descriptor.aliasfy) return true;
     if (!isAliasMergeMode(descriptor.aliasfy)) return descriptor.type === PackageType.Data;
 
-    const defaultDirectory = path.join(projectDirectory || '', descriptor.path, 'default');
+    const aliasRoot = getAliasRoot(path.join(projectDirectory || '', descriptor.path));
+    const defaultDirectory = path.join(aliasRoot, 'default');
     return lstatSync(defaultDirectory, { throwIfNoEntry: false })?.isDirectory() === true;
 }
 

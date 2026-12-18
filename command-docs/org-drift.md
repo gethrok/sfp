@@ -39,7 +39,18 @@ sfp org drift -o uat -p billing,core -t ApexClass,CustomField
 sfp org drift -o production -p env-settings --alias prod
 ```
 
-Use package names from the installation records and Salesforce metadata type names. Both lists accept repeated flags or comma-separated values. For environment-specific packages, use the same alias that was used for deployment. `--alias prod` selects the `prod/` folder while the connection still targets `production`. Merge mode can fall back to `default/` in any org. Legacy alias packages only use that fallback in sandboxes. Check the selected folder in the report.
+Use package names from the installation records and Salesforce metadata type names. Both lists accept repeated flags or comma-separated values.
+
+### Check environment-specific packages
+
+For `aliasfy` packages, pass the deployment alias as the target. For example, `sfp org drift -o efh-prod --scope mycompany` can select `main/efh-prod/` directly from the installed artifact. If you pass a username, SFP looks up its Salesforce CLI alias. Use `--alias prod` to override the folder name while keeping the same connection.
+
+Drift uses the same folder selection as installation. When the package contains `main/`, the alias folders and shared `default/` belong under it. Otherwise sfp uses the package directory itself.
+
+- Classic mode (`"aliasfy": true`) searches recursively for the alias and allows a `default/` fallback only in sandboxes.
+- Merge mode (`"aliasfy": {"mergeMode": true}`) selects the matching alias folder or falls back to its sibling `default/` in any org. Drift reads the files as packaged, including defaults inherited at build time.
+
+The report records the selected path in `packages[].folder`. If no eligible folder exists, the command reports the package version, mode, path and attempted alias and exits with code 1.
 
 ### Look for unexpected components
 

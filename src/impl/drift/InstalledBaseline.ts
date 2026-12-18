@@ -5,7 +5,7 @@ import fs from 'fs-extra';
 import path from 'node:path';
 import ArtifactFetcher from '../../core/artifacts/ArtifactFetcher';
 import { resolveAliasDirectory } from '../../core/package/resolveAliasDirectory';
-import { PackageType } from '../../core/package/SfpPackage';
+import { isAliasMergeMode, PackageType } from '../../core/package/SfpPackage';
 import { convertUsernameToAlias } from '../../core/utils/AliasList';
 import { Snapshot, snapshots } from './Components';
 
@@ -76,7 +76,8 @@ function download(scope: string, record: Installed, dir: string): string {
     return files[0];
 }
 
-async function sourceDirectory(root: string, name: string, org: Org, alias?: string) {
+async function sourceDirectory(root: string, pkg: BaselinePackage, org: Org, alias?: string) {
+    const { name, version } = pkg;
     const project = fs.readJsonSync(path.join(root, 'sfdx-project.json'));
     const descriptor = project.packageDirectories.find(pkg => pkg.package === name);
     if (!descriptor?.path) throw new Error(`Missing package directory for ${name} in the artifact.`);
@@ -86,7 +87,14 @@ async function sourceDirectory(root: string, name: string, org: Org, alias?: str
     if (descriptor.aliasfy) {
         const selectedAlias = alias ?? await convertUsernameToAlias(org.getUsername());
         folder = await resolveAliasDirectory(source, descriptor.aliasfy, selectedAlias, () => org.isSandbox());
-        if (!folder) throw new Error(`Cannot select the installed alias folder for ${name}. Check --alias.`);
+        if (!folder) {
+            const mode = isAliasMergeMode(descriptor.aliasfy) ? 'mergeMode' : 'classic';
+            throw new Error(
+                `Cannot select the installed alias folder for ${name}@${version} ` +
+                `(aliasfy ${mode}, path: ${descriptor.path}, alias: ${selectedAlias ?? 'unresolved'}). ` +
+                'Check the installed artifact or specify the deployed folder name with --alias.'
+            );
+        }
         source = path.join(source, folder);
     }
     return { source, folder };
@@ -129,7 +137,7 @@ export async function installedBaseline(org: Org, options: BaselineOptions, temp
             pkg.skipped = `${type ?? 'unknown'} package does not provide a complete metadata baseline`;
             continue;
         }
-        const { source, folder } = await sourceDirectory(artifact.sourceDirectoryPath, name, org, options.alias);
+        const { source, folder } = await sourceDirectory(artifact.sourceDirectoryPath, pkg, org, options.alias);
         if (folder) pkg.folder = folder;
         const components = snapshots(ComponentSet.fromSource(source), options.types);
         pkg.components = components.size;

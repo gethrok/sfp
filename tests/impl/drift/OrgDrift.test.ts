@@ -56,6 +56,14 @@ function live(files: Record<string, string>, messages?: unknown) {
     });
 }
 
+function runDriftCommand(targetorg: string, extraFlags = {}) {
+    const command: Drift = Object.assign(Object.create(Drift.prototype), {
+        parse: async () => ({ flags: { artifactdir: dir, targetorg, waittime: 1, ...extraFlags } }),
+        jsonEnabled: () => true,
+    });
+    return command.run();
+}
+
 beforeEach(() => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sfp-drift-test-'));
     options.artifactDir = dir;
@@ -149,6 +157,57 @@ it('selects only the deployed alias and honors package and type filters', async 
     expect(inferred.packages[0].folder).toBe('uat');
 });
 
+it.each([true, { mergeMode: true }])('uses -o for main/<alias> with aliasfy %j without a reverse lookup', async aliasfy => {
+    baseline({
+        'main/efh-prod/classes/Hello.cls': classes['classes/Hello.cls'],
+        'main/efh-prod/classes/Hello.cls-meta.xml': apex,
+        'main/other/classes/Hello.cls': 'public class Hello { String other; }',
+        'main/other/classes/Hello.cls-meta.xml': apex,
+        'main/default/classes/Hello.cls': 'public class Hello { String shared; }',
+        'main/default/classes/Hello.cls-meta.xml': apex,
+    }, {}, { aliasfy }, 'core', true);
+    live(classes);
+    const resolveAlias = jest.spyOn(aliases, 'convertUsernameToAlias').mockResolvedValue('other');
+    jest.spyOn(Org, 'create').mockResolvedValue(org);
+    const result = await runDriftCommand('efh-prod');
+    expect(resolveAlias).not.toHaveBeenCalled();
+    expect(result.packages[0]).toMatchObject({ folder: path.join('main', 'efh-prod'), components: 1 });
+    expect(result).toMatchObject({ complete: true, drift: false, summary: { unchanged: 1 } });
+});
+
+it('honors --alias over -o and resolves a username through the Salesforce alias store', async () => {
+    baseline({ 'prod/classes/Hello.cls': classes['classes/Hello.cls'], 'prod/classes/Hello.cls-meta.xml': apex },
+        {}, { aliasfy: true });
+    live(classes);
+    const resolveAlias = jest.spyOn(aliases, 'convertUsernameToAlias').mockResolvedValue('prod');
+    const create = jest.spyOn(Org, 'create').mockResolvedValue(org);
+    expect((await runDriftCommand('login-alias', { alias: 'prod' })).packages[0].folder).toBe('prod');
+    expect(create).toHaveBeenCalledWith({ aliasOrUsername: 'login-alias' });
+    expect(resolveAlias).not.toHaveBeenCalled();
+    expect((await runDriftCommand(org.getUsername())).packages[0].folder).toBe('prod');
+    expect(resolveAlias).toHaveBeenCalledWith(org.getUsername());
+});
+
+it('uses main/default in merge mode and only in sandboxes for classic aliasfy', async () => {
+    const files = { 'main/default/classes/Hello.cls': classes['classes/Hello.cls'], 'main/default/classes/Hello.cls-meta.xml': apex };
+    live(classes);
+    baseline(files, {}, { aliasfy: true });
+    await expect(detectDrift(org, options)).rejects.toThrow('core@1.0.0.1 (aliasfy classic, path: app, alias: uat)');
+    expect(retrieve).not.toHaveBeenCalled();
+    const sandbox = jest.spyOn(org, 'isSandbox').mockResolvedValue(true);
+    expect((await detectDrift(org, options)).packages[0].folder).toBe(path.join('main', 'default'));
+    sandbox.mockResolvedValue(false);
+    baseline(files, {}, { aliasfy: { mergeMode: true } });
+    expect((await detectDrift(org, options)).packages[0].folder).toBe(path.join('main', 'default'));
+});
+
+it('ignores metadata directories inside other aliases when selecting a merge-mode fallback', async () => {
+    baseline({ 'other/main/default/classes/Hello.cls': classes['classes/Hello.cls'],
+        'other/main/default/classes/Hello.cls-meta.xml': apex }, {}, { aliasfy: { mergeMode: true } });
+    await expect(detectDrift(org, options)).rejects.toThrow('core@1.0.0.1 (aliasfy mergeMode, path: app, alias: uat)');
+    expect(retrieve).not.toHaveBeenCalled();
+});
+
 it('can inventory a type with no installed members but requires at least one full baseline', async () => {
     baseline(classes);
     const selected = { ...options, types: ['Flow'], includeUnexpected: true };
@@ -216,11 +275,7 @@ it.each([
         baseline(classes);
         live(state === 'unverified' ? {} : { ...classes, 'classes/Hello.cls': state === 'modified' ? 'changed' : classes['classes/Hello.cls'] });
         jest.spyOn(Org, 'create').mockResolvedValue(org);
-        const command: Drift = Object.assign(Object.create(Drift.prototype), {
-            parse: async () => ({ flags: { artifactdir: dir, targetorg: 'uat', waittime: 1, 'fail-on-drift': fail } }),
-            jsonEnabled: () => true,
-        });
-        await command.run();
+        await runDriftCommand('uat', { 'fail-on-drift': fail });
         expect(process.exitCode).toBe(code);
     } finally {
         process.exitCode = initial;

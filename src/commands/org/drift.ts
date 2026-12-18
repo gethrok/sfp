@@ -22,7 +22,7 @@ export default class Drift extends Command {
             description: 'Installed package names to compare (repeat or comma-separate).' }),
         types: Flags.string({ char: 't', multiple: true, delimiter: ',',
             description: `Metadata types to compare (repeat or comma-separate). Defaults to ${supportedTypes.join(', ')}.` }),
-        alias: Flags.string({ description: 'Override the alias used to select environment-specific metadata.' }),
+        alias: Flags.string({ description: 'Override the target org alias when selecting aliasfy folders.' }),
         waittime: Flags.integer({ default: 10, min: 1, description: 'Minutes to wait per metadata retrieval.' }),
         'include-unexpected': Flags.boolean({ description: 'List unmanaged org components outside the baseline for selected types.' }),
         'fail-on-drift': Flags.boolean({ description: 'Exit with code 2 on confirmed drift. Incomplete checks exit with code 1.' }),
@@ -31,8 +31,10 @@ export default class Drift extends Command {
     public async run(): Promise<DriftReport> {
         const { flags } = await this.parse(Drift);
         const org = await Org.create({ aliasOrUsername: flags.targetorg });
+        // A username can have several aliases. Preserve the one the caller chose.
+        const targetAlias = flags.targetorg.toLowerCase() === org.getUsername().toLowerCase() ? undefined : flags.targetorg;
         const report = await detectDrift(org, {
-            alias: flags.alias, artifactDir: flags.artifactdir, scope: flags.scope, packages: flags.packages,
+            alias: flags.alias ?? targetAlias, artifactDir: flags.artifactdir, scope: flags.scope, packages: flags.packages,
             types: flags.types ?? supportedTypes, includeUnexpected: flags['include-unexpected'], waitMinutes: flags.waittime,
         });
         if (!this.jsonEnabled()) this.printReport(flags.targetorg, report);

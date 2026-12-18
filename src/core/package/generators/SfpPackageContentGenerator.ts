@@ -4,6 +4,7 @@ import SFPLogger, { Logger, LoggerLevel } from '@flxbl-io/sfp-logger';
 import { mkdirpSync } from 'fs-extra';
 import * as fs from 'fs-extra';
 import { isAliasMergeMode, PackageType } from '../SfpPackage';
+import { getAliasRoot } from '../resolveAliasDirectory';
 let path = require('path');
 
 export default class SfpPackageContentGenerator {
@@ -88,13 +89,14 @@ export default class SfpPackageContentGenerator {
         fs.copySync(path.join(rootDirectory, packageDirectory), artifactPackageDirectory);
 
         if (mergeAliases) {
-            const folders = fs.readdirSync(artifactPackageDirectory, { withFileTypes: true })
+            const aliasRoot = getAliasRoot(artifactPackageDirectory);
+            const folders = fs.readdirSync(aliasRoot, { withFileTypes: true })
                 .filter((entry) => entry.isDirectory());
             if (folders.some((folder) => folder.name === 'default')) {
-                const defaultDirectory = path.join(artifactPackageDirectory, 'default');
+                const defaultDirectory = path.join(aliasRoot, 'default');
                 for (const folder of folders) {
                     if (folder.name !== 'default') {
-                        fs.copySync(defaultDirectory, path.join(artifactPackageDirectory, folder.name), {
+                        fs.copySync(defaultDirectory, path.join(aliasRoot, folder.name), {
                             overwrite: false,
                         });
                     }
