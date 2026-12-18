@@ -11,6 +11,7 @@ export default class Drift extends Command {
     public static examples = [
         'sfp org drift -o production --baseline installed --artifactdir artifacts',
         'sfp org drift -o uat --scope mycompany -p billing -t ApexClass,CustomField --json --fail-on-drift',
+        'sfp org drift -o production --scope mycompany --ignore-errors --json',
     ];
     public static flags = {
         targetorg: Flags.string({ char: 'o', aliases: ['targetusername', 'target-org', 'u'], required: true,
@@ -20,6 +21,10 @@ export default class Drift extends Command {
         scope: Flags.string({ description: 'Fetch missing versions from this authenticated npm scope.' }),
         packages: Flags.string({ char: 'p', aliases: ['package'], multiple: true, delimiter: ',',
             description: 'Installed package names to compare (repeat or comma-separate).' }),
+        'exclude-packages': Flags.string({ multiple: true, delimiter: ',',
+            description: 'Installed package names to leave out of the comparison (repeat or comma-separate).' }),
+        'ignore-errors': Flags.boolean({
+            description: 'Continue after package errors. Unverified packages make the check incomplete (exit code 1).' }),
         types: Flags.string({ char: 't', multiple: true, delimiter: ',',
             description: `Metadata types to compare (repeat or comma-separate). Defaults to ${supportedTypes.join(', ')}.` }),
         alias: Flags.string({ description: 'Override the target org alias when selecting aliasfy folders.' }),
@@ -35,6 +40,7 @@ export default class Drift extends Command {
         const targetAlias = flags.targetorg.toLowerCase() === org.getUsername().toLowerCase() ? undefined : flags.targetorg;
         const report = await detectDrift(org, {
             alias: flags.alias ?? targetAlias, artifactDir: flags.artifactdir, scope: flags.scope, packages: flags.packages,
+            excludePackages: flags['exclude-packages'], ignoreErrors: flags['ignore-errors'],
             types: flags.types ?? supportedTypes, includeUnexpected: flags['include-unexpected'], waitMinutes: flags.waittime,
         });
         if (!this.jsonEnabled()) this.printReport(flags.targetorg, report);
@@ -51,7 +57,8 @@ export default class Drift extends Command {
         this.log(`Installed baseline for ${target}`);
         for (const pkg of report.packages) {
             const folder = pkg.folder ? ` (${pkg.folder})` : '';
-            this.log(`  ${pkg.name}@${pkg.version}${folder}  ${pkg.skipped ? 'Skipped: ' + pkg.skipped : pkg.components + ' components'}`);
+            const result = pkg.status ?? (pkg.skipped ? 'Skipped: ' + pkg.skipped : pkg.components + ' components');
+            this.log(`  ${pkg.name}@${pkg.version}${folder}  ${result}`);
         }
         if (report.findings.length) {
             const table = new Table({ head: ['Status', 'Package', 'Type', 'Component', 'Changed files'], chars: ZERO_BORDER_TABLE });
@@ -61,7 +68,7 @@ export default class Drift extends Command {
             this.log(table.toString());
         }
         for (const warning of report.warnings) this.log(`Warning: ${warning}`);
-        this.log(Object.entries(report.summary).map(([name, count]) => `${count} ${name}`).join(', '));
-        if (!report.complete) this.log('Check incomplete. Review retrieval warnings and metadata access.');
+        this.log('Components: ' + Object.entries(report.summary).map(([name, count]) => `${count} ${name}`).join(', '));
+        if (!report.complete) this.log('Check incomplete. Review unverified packages, components and warnings.');
     }
 }

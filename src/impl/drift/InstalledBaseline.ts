@@ -13,6 +13,8 @@ export interface BaselineOptions {
     artifactDir: string;
     scope?: string;
     packages?: string[];
+    excludePackages?: string[];
+    ignoreErrors?: boolean;
     alias?: string;
     types: string[];
     includeUnexpected?: boolean;
@@ -30,6 +32,8 @@ export interface BaselinePackage {
     folder?: string;
     components: number;
     skipped?: string;
+    status?: 'unverified';
+    error?: string;
 }
 
 export interface Expected extends Snapshot {
@@ -38,7 +42,12 @@ export interface Expected extends Snapshot {
 
 const identity = (name: string, version: string) => `${name}@${version.replace('-', '.')}`;
 
-async function installedRecords(org: Org, packages?: string[]): Promise<Installed[]> {
+export function markUnverified(pkg: BaselinePackage, error: unknown) {
+    pkg.status = 'unverified';
+    pkg.error = error instanceof Error ? error.message : String(error);
+}
+
+async function installedRecords(org: Org, { packages, excludePackages }: BaselineOptions): Promise<Installed[]> {
     // The usual installed-artifact helper turns a failed query into an empty list. A drift check must fail instead.
     const conn = org.getConnection();
     const result = await conn.query<Installed>(
@@ -46,11 +55,13 @@ async function installedRecords(org: Org, packages?: string[]): Promise<Installe
         { autoFetch: true, maxFetch: 50000 }
     );
     if (!result.done) throw new Error('The installed artifact query was incomplete.');
-    const records = result.records.filter(record => !packages?.length || packages.includes(record.Name));
+    const selected = result.records.filter(record => !packages?.length || packages.includes(record.Name));
     for (const name of packages ?? []) {
-        if (!records.some(record => record.Name === name)) throw new Error(`No installed SFP artifact recorded for ${name}.`);
+        if (!selected.some(record => record.Name === name)) throw new Error(`No installed SFP artifact recorded for ${name}.`);
     }
-    if (!records.length) throw new Error('No installed SFP artifacts recorded in SfpowerscriptsArtifact2__c.');
+    if (!selected.length) throw new Error('No installed SFP artifacts recorded in SfpowerscriptsArtifact2__c.');
+    const records = selected.filter(record => !excludePackages?.includes(record.Name));
+    if (!records.length) throw new Error('No installed packages remain after applying --exclude-packages.');
     if (new Set(records.map(r => r.Name)).size !== records.length) {
         throw new Error('Multiple installation records found for the same package. Resolve the ambiguous baseline first.');
     }
@@ -100,8 +111,39 @@ async function sourceDirectory(root: string, pkg: BaselinePackage, org: Org, ali
     return { source, folder };
 }
 
+async function packageSnapshots(
+    org: Org, options: BaselineOptions, temp: string, local: Map<string, string[]>, record: Installed, pkg: BaselinePackage
+) {
+    const { Name: name, Version__c: version, CommitId__c: commit } = record;
+    if (!name || !version) throw new Error(`Incomplete SFP installation record for ${name || 'unknown package'}.`);
+    const id = identity(name, version);
+    const matches = local.get(id) ?? [];
+    if (matches.length > 1) throw new Error(`Multiple archives match ${id}. Use a directory with one matching archive.`);
+    const dir = fs.mkdtempSync(path.join(temp, 'artifact-'));
+    const file = matches[0] ?? (options.scope && download(options.scope, record, dir));
+    if (!file) throw new Error(`Missing installed artifact ${id}. Supply --artifactdir or --scope.`);
+    const artifact = ArtifactFetcher.extractArtifact(file, dir);
+    if (fs.readdirSync(dir, { recursive: true, withFileTypes: true }).some(entry => entry.isSymbolicLink())) {
+        throw new Error(`Cannot inspect symbolic links in ${id}.`);
+    }
+    const metadata = fs.readJsonSync(artifact.packageMetadataFilePath);
+    if (metadata.package_name !== name || !metadata.package_version_number ||
+        identity(name, metadata.package_version_number) !== id ||
+        (commit && metadata.sourceVersion !== commit)) {
+        throw new Error(`Artifact name, version or commit does not match the installation record for ${id}.`);
+    }
+    const type = metadata.package_type?.toLowerCase();
+    if (type !== PackageType.Source && type !== PackageType.Unlocked) {
+        pkg.skipped = `${type ?? 'unknown'} package does not provide a complete metadata baseline`;
+        return new Map<string, Snapshot>();
+    }
+    const { source, folder } = await sourceDirectory(artifact.sourceDirectoryPath, pkg, org, options.alias);
+    if (folder) pkg.folder = folder;
+    return snapshots(ComponentSet.fromSource(source), options.types);
+}
+
 export async function installedBaseline(org: Org, options: BaselineOptions, temp: string) {
-    const records = await installedRecords(org, options.packages);
+    const records = await installedRecords(org, options);
     const local = new Map<string, string[]>();
     for (const file of ArtifactFetcher.findArtifacts(options.artifactDir)) {
         const { name, version } = ArtifactFetcher.readIdentity(file);
@@ -112,44 +154,28 @@ export async function installedBaseline(org: Org, options: BaselineOptions, temp
     const expected = new Map<string, Expected>();
     const packages: BaselinePackage[] = [];
     for (const record of records) {
-        const { Name: name, Version__c: version, CommitId__c: commit } = record;
-        if (!name || !version) throw new Error(`Incomplete SFP installation record for ${name || 'unknown package'}.`);
-        const id = identity(name, version);
-        const matches = local.get(id) ?? [];
-        if (matches.length > 1) throw new Error(`Multiple archives match ${id}. Use a directory with one matching archive.`);
-        const dir = fs.mkdtempSync(path.join(temp, 'artifact-'));
-        const file = matches[0] ?? (options.scope && download(options.scope, record, dir));
-        if (!file) throw new Error(`Missing installed artifact ${id}. Supply --artifactdir or --scope.`);
-        const artifact = ArtifactFetcher.extractArtifact(file, dir);
-        if (fs.readdirSync(dir, { recursive: true, withFileTypes: true }).some(entry => entry.isSymbolicLink())) {
-            throw new Error(`Cannot inspect symbolic links in ${id}.`);
-        }
-        const metadata = fs.readJsonSync(artifact.packageMetadataFilePath);
-        if (metadata.package_name !== name || !metadata.package_version_number ||
-            identity(name, metadata.package_version_number) !== id ||
-            (commit && metadata.sourceVersion !== commit)) {
-            throw new Error(`Artifact name, version or commit does not match the installation record for ${id}.`);
-        }
-        const pkg: BaselinePackage = { name, version, components: 0 };
+        const pkg: BaselinePackage = { name: record.Name, version: record.Version__c, components: 0 };
         packages.push(pkg);
-        const type = metadata.package_type?.toLowerCase();
-        if (type !== PackageType.Source && type !== PackageType.Unlocked) {
-            pkg.skipped = `${type ?? 'unknown'} package does not provide a complete metadata baseline`;
+        let components: Map<string, Snapshot>;
+        try {
+            components = await packageSnapshots(org, options, temp, local, record, pkg);
+        } catch (error) {
+            if (!options.ignoreErrors) throw error;
+            markUnverified(pkg, error);
             continue;
         }
-        const { source, folder } = await sourceDirectory(artifact.sourceDirectoryPath, pkg, org, options.alias);
-        if (folder) pkg.folder = folder;
-        const components = snapshots(ComponentSet.fromSource(source), options.types);
+        // Ownership conflicts involve more than one package. Never pick an arbitrary winner.
         pkg.components = components.size;
         for (const [componentId, item] of components) {
             if (expected.has(componentId)) {
-                throw new Error(`Ambiguous baseline for ${componentId} in ${expected.get(componentId).package} and ${name}.`);
+                throw new Error(`Ambiguous baseline for ${componentId} in ${expected.get(componentId).package} and ${pkg.name}.`);
             }
-            expected.set(componentId, { ...item, package: name });
+            expected.set(componentId, { ...item, package: pkg.name });
         }
     }
     // An inventory can still detect additions when no installed package contains the requested type.
-    if (!expected.size && !(options.includeUnexpected && packages.some(pkg => !pkg.skipped))) {
+    if (!expected.size && !packages.some(pkg => pkg.status === 'unverified') &&
+        !(options.includeUnexpected && packages.some(pkg => !pkg.skipped))) {
         throw new Error('No supported metadata matched the installed packages and selected types.');
     }
     return { expected, packages };

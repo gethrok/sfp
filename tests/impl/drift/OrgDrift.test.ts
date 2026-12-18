@@ -244,6 +244,90 @@ it('reports omitted components and access warnings as incomplete', async () => {
     expect(report.warnings).toEqual(['Insufficient access']);
 });
 
+it('continues past a missing installed alias folder and preserves drift and the incomplete exit code', async () => {
+    query.mockResolvedValue({ done: true, records: [installed, { ...installed, Name: 'other' }] });
+    baseline({ 'main/uat/classes/Hello.cls': classes['classes/Hello.cls'], 'main/uat/classes/Hello.cls-meta.xml': apex },
+        {}, { aliasfy: true });
+    baseline(classes, {}, {}, 'other');
+    live({ ...classes, 'classes/Hello.cls': 'public class Hello { String changed; }' });
+    jest.spyOn(Org, 'create').mockResolvedValue(org);
+    await expect(runDriftCommand('efh-prod')).rejects.toThrow('Cannot select the installed alias folder');
+    expect(retrieve).not.toHaveBeenCalled();
+    const initial = process.exitCode;
+    try {
+        process.exitCode = 0;
+        const report = await runDriftCommand('efh-prod', { 'ignore-errors': true, 'fail-on-drift': true });
+        expect(process.exitCode).toBe(1);
+        expect(report).toMatchObject({
+            complete: false, drift: true, summary: { modified: 1, unverified: 0 },
+            packages: [
+                { name: 'core', version: '1.0.0.1', status: 'unverified', error: expect.stringContaining('alias: efh-prod') },
+                { name: 'other', components: 1 },
+            ],
+            findings: [{ package: 'other', status: 'modified', fullName: 'Hello' }],
+        });
+        expect(report.warnings[0]).toContain(report.packages[0].error);
+    } finally {
+        process.exitCode = initial;
+    }
+});
+
+it('keeps package errors when no baseline succeeds and avoids inventory false positives', async () => {
+    const report = await detectDrift(org, { ...options, ignoreErrors: true, includeUnexpected: true });
+    expect(report).toMatchObject({
+        complete: false, drift: false, findings: [],
+        packages: [{ name: 'core', status: 'unverified', error: expect.stringContaining('Missing installed artifact') }],
+    });
+    expect(report.warnings).toContainEqual(expect.stringContaining('Skipped unexpected metadata inventory'));
+    expect(list).not.toHaveBeenCalled();
+    expect(retrieve).not.toHaveBeenCalled();
+    query.mockResolvedValue({ done: false, records: [installed] });
+    await expect(detectDrift(org, { ...options, ignoreErrors: true })).rejects.toThrow('query was incomplete');
+});
+
+it('isolates failed Salesforce retrieves from other packages with --ignore-errors', async () => {
+    query.mockResolvedValue({ done: true, records: [installed, { ...installed, Name: 'other' }] });
+    baseline({ 'classes/First.cls': 'public class First {}', 'classes/First.cls-meta.xml': apex });
+    baseline(classes, {}, {}, 'other');
+    live(classes);
+    checkStatus.mockResolvedValueOnce({ done: true, success: false, status: 'Failed', id: 'retrieve-id' });
+    const report = await detectDrift(org, { ...options, ignoreErrors: true });
+    expect(retrieve).toHaveBeenCalledTimes(2);
+    expect(report.packages[0]).toMatchObject({ status: 'unverified', error: expect.stringContaining('did not succeed') });
+    expect(report).toMatchObject({ complete: false, drift: false, findings: [], summary: { unchanged: 1 } });
+});
+
+it('preserves both healthy packages when a download fails and keeps npm credentials out of the report', async () => {
+    query.mockResolvedValue({ done: true, records: [installed, { ...installed, Name: 'missing' }, { ...installed, Name: 'other' }] });
+    const other = { 'classes/Other.cls': 'public class Other {}', 'classes/Other.cls-meta.xml': apex };
+    baseline(classes);
+    baseline(other, {}, {}, 'other');
+    live({ ...classes, ...other });
+    jest.spyOn(childProcess, 'execFileSync').mockImplementation(() => { throw new Error('npm token: secret'); });
+    const report = await detectDrift(org, { ...options, scope: 'example', ignoreErrors: true, includeUnexpected: true });
+    expect(report).toMatchObject({ complete: false, drift: false, summary: { unchanged: 2 } });
+    expect(report.packages[1]).toMatchObject({ status: 'unverified', error: expect.stringContaining('Cannot fetch @example/missing') });
+    expect(JSON.stringify(report)).not.toContain('secret');
+    expect(list).not.toHaveBeenCalled();
+});
+
+it('excludes packages before npm access and allows a complete check of the remaining selection', async () => {
+    query.mockResolvedValue({ done: true, records: [installed, { ...installed, Name: 'other' }] });
+    baseline(classes);
+    live(classes);
+    jest.spyOn(Org, 'create').mockResolvedValue(org);
+    const npm = jest.spyOn(childProcess, 'execFileSync').mockImplementation(() => { throw new Error('unexpected download'); });
+    const report = await runDriftCommand('uat', {
+        packages: ['core', 'other'], 'exclude-packages': ['other', 'absent'], scope: 'example',
+    });
+    expect(npm).not.toHaveBeenCalled();
+    expect(report).toMatchObject({ complete: true, drift: false, packages: [{ name: 'core' }], summary: { unchanged: 1 } });
+    await expect(detectDrift(org, { ...options, excludePackages: ['core', 'other'], ignoreErrors: true }))
+        .rejects.toThrow('No installed packages remain');
+    await expect(detectDrift(org, { ...options, excludePackages: ['other'], includeUnexpected: true }))
+        .rejects.toThrow('all installed packages');
+});
+
 it('fails before retrieval if the baseline is absent, stale, ambiguous or incomplete', async () => {
     await expect(detectDrift(org, options)).rejects.toThrow('Missing installed artifact');
     baseline(classes, { sourceVersion: 'wrong' });
@@ -308,6 +392,7 @@ it('rejects unknown filters and conflicting package ownership before retrieval',
     baseline(classes, {}, {}, 'other');
     query.mockResolvedValue({ records: [installed, { ...installed, Name: 'other' }], done: true });
     await expect(detectDrift(org, options)).rejects.toThrow('Ambiguous baseline for ApexClass:Hello');
+    await expect(detectDrift(org, { ...options, ignoreErrors: true })).rejects.toThrow('Ambiguous baseline for ApexClass:Hello');
     expect(retrieve).not.toHaveBeenCalled();
 });
 

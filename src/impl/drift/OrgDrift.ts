@@ -2,10 +2,11 @@ import { Org } from '@salesforce/core';
 import { ComponentSet } from '@salesforce/source-deploy-retrieve';
 import { Duration } from '@salesforce/kit';
 import fs from 'fs-extra';
+import groupBy from 'lodash/groupBy';
 import os from 'node:os';
 import path from 'node:path';
 import { changedFiles, key, Member, snapshots, supportedTypes } from './Components';
-import { BaselineOptions, BaselinePackage, Expected, installedBaseline } from './InstalledBaseline';
+import { BaselineOptions, BaselinePackage, Expected, installedBaseline, markUnverified } from './InstalledBaseline';
 
 export interface DriftOptions extends BaselineOptions {
     waitMinutes: number;
@@ -64,6 +65,31 @@ async function compareBatch(org: Org, batch: Expected[], output: string, waitMin
     }
 }
 
+async function compareMembers(org: Org, members: Expected[], temp: string, waitMinutes: number, report: DriftReport) {
+    for (let i = 0; i < members.length; i += 500) {
+        const output = fs.mkdtempSync(path.join(temp, 'retrieve-'));
+        await compareBatch(org, members.slice(i, i + 500), output, waitMinutes, report);
+    }
+}
+
+async function comparePackages(org: Org, members: Expected[], temp: string, waitMinutes: number, report: DriftReport) {
+    const groups = groupBy(members, 'package');
+    for (const pkg of report.packages) {
+        if (!pkg.components) continue;
+        // Publish findings only once every batch for this package has succeeded.
+        const partial: DriftReport = { ...report, findings: [], warnings: [], summary: { ...report.summary, unchanged: 0 } };
+        try {
+            await compareMembers(org, groups[pkg.name], temp, waitMinutes, partial);
+        } catch (error) {
+            markUnverified(pkg, error);
+            continue;
+        }
+        report.findings.push(...partial.findings);
+        report.warnings.push(...partial.warnings);
+        report.summary.unchanged += partial.summary.unchanged;
+    }
+}
+
 async function findUnexpected(org: Org, expected: Map<string, Expected>, report: DriftReport) {
     const seen = new Set(expected.keys());
     for (const type of report.types) {
@@ -81,8 +107,8 @@ async function findUnexpected(org: Org, expected: Map<string, Expected>, report:
 export async function detectDrift(org: Org, options: DriftOptions): Promise<DriftReport> {
     const unsupported = options.types.filter(type => !supportedTypes.includes(type));
     if (unsupported.length) throw new Error(`Unsupported metadata type: ${unsupported.join(', ')}. Choose from ${supportedTypes.join(', ')}.`);
-    if (options.includeUnexpected && options.packages?.length) {
-        throw new Error('Checking for unexpected metadata requires all installed packages. Remove --packages.');
+    if (options.includeUnexpected && (options.packages?.length || options.excludePackages?.length)) {
+        throw new Error('Checking for unexpected metadata requires all installed packages. Remove --packages and --exclude-packages.');
     }
     const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'sfp-drift-'));
     try {
@@ -94,11 +120,20 @@ export async function detectDrift(org: Org, options: DriftOptions): Promise<Drif
             summary: { unchanged: 0, modified: 0, missing: 0, unexpected: 0, unverified: 0 },
             findings: [], warnings: [], complete: true, drift: false,
         };
-        for (let i = 0; i < members.length; i += 500) {
-            const output = fs.mkdtempSync(path.join(temp, 'retrieve-'));
-            await compareBatch(org, members.slice(i, i + 500), output, options.waitMinutes, report);
+        if (options.ignoreErrors) {
+            await comparePackages(org, members, temp, options.waitMinutes, report);
+        } else {
+            await compareMembers(org, members, temp, options.waitMinutes, report);
         }
-        if (options.includeUnexpected) await findUnexpected(org, expected, report);
+        const unverified = packages.filter(pkg => pkg.status === 'unverified');
+        for (const pkg of unverified) {
+            const id = `${pkg.name}@${pkg.version}`;
+            report.warnings.push(pkg.error.includes(id) ? pkg.error : `${id}: ${pkg.error}`);
+        }
+        if (options.includeUnexpected) {
+            if (unverified.length) report.warnings.push('Skipped unexpected metadata inventory because some packages are unverified.');
+            else await findUnexpected(org, expected, report);
+        }
         report.findings.sort((a, b) => key(a).localeCompare(key(b)));
         for (const finding of report.findings) report.summary[finding.status]++;
         report.complete = report.summary.unverified === 0 && !report.warnings.length;

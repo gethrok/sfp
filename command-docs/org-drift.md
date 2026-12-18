@@ -30,16 +30,35 @@ Configure the registry and credentials for the scope used when publishing your S
 sfp org drift -o production --scope mycompany
 ```
 
-For a package named `billing` installed at `1.2.3.4`, the command requests `@mycompany/billing_sfpowerscripts_artifact@1.2.3-4` with npm lifecycle scripts disabled. It uses npm's existing configuration. Keep tokens in your CI secret store. A local archive with the right version but a conflicting commit stops the check.
+For a package named `billing` installed at `1.2.3.4`, the command requests `@mycompany/billing_sfpowerscripts_artifact@1.2.3-4` with npm lifecycle scripts disabled. It uses npm's existing configuration. Keep tokens in your CI secret store. By default, a local archive with the right version but a conflicting commit stops the check.
 
 ### Narrow the comparison
 
 ```sh
 sfp org drift -o uat -p billing,core -t ApexClass,CustomField
 sfp org drift -o production -p env-settings --alias prod
+sfp org drift -o production --scope mycompany --exclude-packages env-settings,legacy
 ```
 
 Use package names from the installation records and Salesforce metadata type names. Both lists accept repeated flags or comma-separated values.
+
+`--exclude-packages` removes named packages from the selection before SFP downloads or extracts them. You can repeat the flag or separate names with commas. When combined with `--packages`, exclusions apply last. Names absent from the org have no effect. At least one package must remain. The report covers only the remaining packages and can still be complete.
+
+### Continue after a package error
+
+```sh
+sfp org drift -o production --scope mycompany --ignore-errors --json > drift.json
+```
+
+By default, the first package error stops the check. With `--ignore-errors`, SFP continues if it cannot load a package's installed artifact, select its alias folder or retrieve and compare its metadata. SFP retrieves each package separately, which can increase the number of Salesforce API calls. If any batch fails, SFP discards partial findings for that package and keeps results from the others.
+
+Each failed package has `status: "unverified"` and an `error` message in `packages[]`. The message also appears in `warnings`. The component counts in `summary` exclude failed packages. The report sets `complete` to `false` and the command exits with code 1, even when other packages show confirmed drift. To list package failures, run
+
+```sh
+jq -r '.packages[]? | select(.status == "unverified") | [.name, .version, .error] | @tsv' drift.json
+```
+
+Errors affecting the whole check still stop it. Examples include an incomplete installation query, an unreadable local archive identity and conflicting ownership of a component across packages.
 
 ### Check environment-specific packages
 
@@ -58,7 +77,7 @@ The report records the selected path in `packages[].folder`. If no eligible fold
 sfp org drift -o production --include-unexpected -t ApexClass,Flow
 ```
 
-This adds an inventory request for each selected type, including types with no components in the baseline. By default this covers all supported types. It reports visible, non-namespaced, unmanaged components absent from the baseline. This option requires all installed packages, so it cannot be combined with `--packages`. A component managed outside SFP, excluded by ignore rules, or belonging to a skipped package can appear here. Review ownership before taking action.
+This adds an inventory request for each selected type, including types with no components in the baseline. By default this covers all supported types. It reports visible, non-namespaced, unmanaged components absent from the baseline. This option requires all installed packages, so it cannot be combined with `--packages` or `--exclude-packages`. If `--ignore-errors` leaves a package unverified, SFP skips the inventory and adds a warning to avoid reporting that package's components as unexpected. A component managed outside SFP, excluded by ignore rules, or belonging to a skipped package can appear here. Review ownership before taking action.
 
 ## Read the report
 
@@ -73,7 +92,7 @@ modified    billing   ApexClass     InvoiceService      InvoiceService.cls
 missing     billing   CustomField   Invoice__c.Tax__c
 unexpected  -         Flow          ManualReview
 
-2 unchanged, 1 modified, 1 missing, 1 unexpected, 0 unverified
+Components: 2 unchanged, 1 modified, 1 missing, 1 unexpected, 0 unverified
 ```
 
 | Status | Meaning | Suggested action |
