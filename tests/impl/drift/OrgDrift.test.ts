@@ -841,3 +841,44 @@ it('keeps ApexTrigger status changes visible', async () => {
     live({ 'triggers/Demo.trigger': trigger, 'triggers/Demo.trigger-meta.xml': meta });
     expect((await detectDrift(org, options)).drift).toBe(true);
 });
+
+describe('Flow screen layout in drift reports', () => {
+    const alignment = '<verticalAlignment><stringValue>top</stringValue></verticalAlignment>';
+    const width = '<width><stringValue>12</stringValue></width>';
+    const style = `<styleProperties>
+        ${width}
+        ${alignment}
+    </styleProperties>`;
+    function setup(before: string, after: string) {
+        const flow = (contents: string) => `<Flow ${namespace}><label>Demo</label>${contents}</Flow>`;
+        baseline({ 'flows/Demo.flow-meta.xml': flow(before) });
+        live({ 'flows/Demo.flow': flow(after) });
+    }
+    function screen(layout: string) {
+        return `<screens><name>Main</name>
+            <fields><name>First</name>${layout}</fields>
+            <fields><name>Section</name><fields><name>Nested</name>${layout}</fields></fields>
+        </screens>`;
+    }
+
+    it('normalizes an exact top/12 layout on repeated and nested screen fields', async () => {
+        setup(screen(''), screen(style));
+        expect((await detectDrift(org, options)).drift).toBe(false);
+        const strict = await detectDrift(org, { ...options, strict: true, showDiff: true });
+        expect(strict.findings[0].diffs[0]).toMatchObject({ patch: expect.stringContaining('<styleProperties>') });
+    });
+
+    it.each([
+        style.replace('top', 'middle'), style.replace('12', '6'), style.replace(width, ''),
+        style.replace(width, width + '<styleSettings><name>Color</name></styleSettings>'),
+        style.replace(/stringValue/g, 'elementReference'), style.replace('<width>', '<width custom="true">'),
+    ])('preserves non-default styles %#', async layout => {
+        setup(screen(''), screen(layout));
+        expect((await detectDrift(org, options)).drift).toBe(true);
+    });
+
+    it('preserves identical-looking styles outside screen fields', async () => {
+        setup('<screens><name>Main</name></screens>', `<screens><name>Main</name>${style}</screens>`);
+        expect((await detectDrift(org, options)).drift).toBe(true);
+    });
+});

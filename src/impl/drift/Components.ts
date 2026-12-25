@@ -3,6 +3,7 @@ import { ApexLexer, ApexParserFactory, ThrowingErrorListener } from '@apexdevtoo
 import { createHash } from 'node:crypto';
 import { readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { XMLBuilder, XMLParser, XMLValidator } from 'fast-xml-parser';
 import { createTwoFilesPatch, FILE_HEADERS_ONLY } from 'diff';
 
@@ -88,7 +89,26 @@ const externalAndEventFalseDefaults = [
     ...fieldFalseDefaults, 'isFilteringDisabled', 'isNameField', 'isSortingDisabled',
 ];
 
-function normalizeMetadata(root: Record<string, unknown>, type: string, fullName: string) {
+type XmlNode = Record<string, unknown>;
+
+// fast-xml-parser represents a single element as an object, repeated elements as an array.
+function elements(value: unknown): XmlNode[] {
+    return (Array.isArray(value) ? value : [value]).filter(item => item && typeof item === 'object');
+}
+
+const defaultScreenStyle = { verticalAlignment: { stringValue: 'top' }, width: { stringValue: '12' } };
+
+function normalizeScreenFields(fields: unknown) {
+    for (const field of elements(fields)) {
+        // Only the complete default block is redundant. Keep extra settings and dynamic references.
+        if (isDeepStrictEqual(canonical(field.styleProperties, false), defaultScreenStyle)) {
+            delete field.styleProperties;
+        }
+        if (field.fields) normalizeScreenFields(field.fields);
+    }
+}
+
+function normalizeMetadata(root: XmlNode, type: string, fullName: string) {
     if (!root || typeof root !== 'object') return;
     if (type === 'CustomField') {
         const flags = /^[^.]+__(?:x|e)\./i.test(fullName) ? externalAndEventFalseDefaults : fieldFalseDefaults;
@@ -98,12 +118,12 @@ function normalizeMetadata(root: Record<string, unknown>, type: string, fullName
     } else if (type === 'ApexClass') {
         if (root.status === 'Active') delete root.status;
     } else if (type === 'Flow') {
+        for (const screen of elements(root.screens)) normalizeScreenFields(screen.fields);
         if (root.areMetricsLoggedToDataCloud === 'false') delete root.areMetricsLoggedToDataCloud;
     } else if (type === 'PermissionSet') {
         if (root.hasActivationRequired === 'false') delete root.hasActivationRequired;
-        const permissions = root.objectPermissions;
-        for (const entry of Array.isArray(permissions) ? permissions : [permissions]) {
-            if (entry?.viewAllFields === 'false') delete entry.viewAllFields;
+        for (const entry of elements(root.objectPermissions)) {
+            if (entry.viewAllFields === 'false') delete entry.viewAllFields;
         }
     }
 }

@@ -81,6 +81,7 @@ sfp org drift -o production --scope mycompany -t CustomField --strict --show-dif
 ### Other drift comparison rules
 
 - An omitted Flow `areMetricsLoggedToDataCloud`, PermissionSet `hasActivationRequired` or PermissionSet `objectPermissions.viewAllFields` compares equal to `false`. Enabling these settings or changing other permissions remains visible.
+- On Flow screen fields, including nested fields, SFP treats the exact layout with `verticalAlignment.stringValue=top` and `width.stringValue=12` as equivalent to omitted styling. Partial layouts, dynamic values and extra style settings remain visible.
 - For Apex class metadata, an omitted status compares equal to `Active`. Trigger status, class deletion and API version changes remain visible.
 - For LWC JavaScript, HTML and CSS, Aura text resources and Visualforce pages and components, SFP ignores terminal newline differences. Leading and internal blank lines, indentation and trailing spaces remain significant.
 
