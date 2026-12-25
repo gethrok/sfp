@@ -404,9 +404,11 @@ export abstract class InstallPackage {
     }
 
     private getDeploymentComponentDirectory(): string {
-        return isAliasMergeMode(this.packageDescriptor.aliasfy)
+        // SDR can ignore a relative path starting with .sfpowerscripts as a hidden directory.
+        const directory = isAliasMergeMode(this.packageDescriptor.aliasfy)
             ? path.join(this.sfpPackage.sourceDir, this.packageDirectory)
             : path.join(this.sfpPackage.projectDirectory, this.sfpPackage.packageDirectory);
+        return path.resolve(directory);
     }
 
     private getDeploymentApex(directory: string, componentSet: ComponentSet): DeploymentApex {
