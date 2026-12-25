@@ -1,3 +1,4 @@
+import { recordMetric } from '../../core/telemetry/Telemetry';
 import { Command, Flags } from '@oclif/core';
 import Table from 'cli-table';
 import { stripVTControlCharacters } from 'node:util';
@@ -51,6 +52,13 @@ export default class Drift extends Command {
             types: flags.types ?? supportedTypes, includeUnexpected: flags['include-unexpected'], waitMinutes: flags.waittime,
         };
         const report = targets.length === 1 ? await checkTarget(targets[0], options) : await compareOrgs(targets, options);
+        const reports = 'orgs' in report ? report.orgs.map(org => org.report) : [report];
+        for (const scan of reports) {
+            recordMetric('count', scan?.complete ? 'drift.orgs.complete' : 'drift.orgs.incomplete', 1);
+            for (const [status, count] of Object.entries(scan?.summary ?? {})) {
+                recordMetric('count', 'drift.components.' + status, count);
+            }
+        }
         if (!this.jsonEnabled()) {
             if ('matrix' in report) this.printMatrix(report);
             else this.printReport(targets[0], report);

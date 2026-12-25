@@ -1,3 +1,4 @@
+import { recordMetric } from '../telemetry/Telemetry';
 import { Duration } from '@salesforce/kit';
 import { delay } from './Delay';
 
@@ -34,6 +35,7 @@ export async function retryRead<T>(read: () => PromiseLike<T>, deadline = Infini
             const wait = Math.max(retryAfter(error), Math.round(backoff * (0.5 + Math.random() / 2)));
             if (wait > 30000 || Date.now() + wait >= deadline) throw error;
             console.error(`Transient Salesforce read failure. Retrying in ${wait} ms (${attempt + 1}/${retries}).`);
+            recordMetric('count', 'network.retries', 1);
             await delay(wait);
             if (Date.now() >= deadline) throw error;
         }

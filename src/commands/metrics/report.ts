@@ -1,3 +1,4 @@
+import { metricsEnabled } from '../../core/telemetry/Telemetry';
 import SfpCommand from '../../SfpCommand';
 import SFPStatsSender from '../../core/stats/SFPStatsSender';
 import SFPLogger, { LoggerLevel, COLOR_KEY_MESSAGE } from '@flxbl-io/sfp-logger';
@@ -75,6 +76,7 @@ export default class Report extends SfpCommand {
   private validateEnvVars() {
     if (
       !(
+        metricsEnabled() ||
         process.env.SFPOWERSCRIPTS_STATSD ||
         process.env.SFPOWERSCRIPTS_DATADOG ||
         process.env.SFPOWERSCRIPTS_NEWRELIC ||

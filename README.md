@@ -68,6 +68,23 @@ SFP retries transient connection errors on SOQL and Tooling queries, installed a
 
 Retries resume polling the same job within its original timeout. This policy never resubmits a deployment or package installation. Salesforce SDK retries and the separate `--retryonfailure` option still apply independently.
 
+### OpenTelemetry
+
+Telemetry is off by default. To export metrics and command traces over OTLP/HTTP JSON, set both an opt-in flag and a collector endpoint in the runner.
+
+```sh
+export SFP_OTEL_ENABLED=true
+export OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4318
+export OTEL_SERVICE_NAME=sfp
+sfp org drift -o apollon-prod,efh-prod --scope mycompany --json > comparison.json
+```
+
+The base endpoint receives requests at `/v1/metrics` and `/v1/traces`. For one signal, set only `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT` or `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` with its full path. The collector can require credentials through `OTEL_EXPORTER_OTLP_HEADERS`. Store those in a masked CI secret and use HTTPS for remote collectors. Set `OTEL_SDK_DISABLED=true` to disable both signals.
+
+Each CLI command exports one span and records `sfp.command.runs` and `sfp.command.duration` (milliseconds) with command name and exit code. Metrics also include SFP counters, gauges and timers under `sfp.*`, `sfp.network.retries`, and aggregate drift counts by status under `sfp.drift.orgs.*` and `sfp.drift.components.*`. Existing StatsD and native exporters continue to work independently.
+
+SFP excludes command arguments, org aliases, metric tags, source, patches and error text from OTLP payloads. Custom metric names and values from `sfp metrics report` are exported, so keep secrets out of those fields. Export requests have a three-second timeout. Collector failures do not change the command exit code.
+
 ### Build and verify locally
 
 Run from the repository root:

@@ -24,6 +24,12 @@
         "@oclif/core": "^4.5.2",
         "@oclif/plugin-commands": "4.1.32",
         "@oclif/plugin-help": "6.2.32",
+        "@opentelemetry/api": "1.10.0",
+        "@opentelemetry/exporter-metrics-otlp-http": "0.303.0",
+        "@opentelemetry/exporter-trace-otlp-http": "0.303.0",
+        "@opentelemetry/resources": "3.2.0",
+        "@opentelemetry/sdk-metrics": "3.2.0",
+        "@opentelemetry/sdk-trace": "3.2.0",
         "@salesforce/apex-node": "8.4.39",
         "@salesforce/core": "8.19.0",
         "@salesforce/kit": "3.2.3",
@@ -124,6 +130,10 @@
     ],
     "oclif": {
         "commands": "./lib/commands",
+        "hooks": {
+            "prerun": "./lib/hooks/startTelemetry",
+            "finally": "./lib/hooks/finishTelemetry"
+        },
         "topicSeparator": " ",
         "topics": {
             "releasedefinition": {

@@ -1,3 +1,4 @@
+import { finishTelemetry } from './core/telemetry/Telemetry';
 import ArtifactGenerator from './core/artifacts/generators/ArtifactGenerator';
 import { COLOR_HEADER, COLOR_KEY_MESSAGE, ConsoleLogger } from '@flxbl-io/sfp-logger';
 import PackageDiffImpl from './core/package/diff/PackageDiffImpl';
@@ -71,6 +72,7 @@ export default abstract class PackageCreateCommand extends SfpCommand {
                 await this.postCreate(packageMetadata);
             } catch (err) {
                 console.log(err);
+                await finishTelemetry(1);
                 process.exit(1);
             }
         }

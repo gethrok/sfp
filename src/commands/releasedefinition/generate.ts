@@ -1,3 +1,4 @@
+import { finishTelemetry } from '../../core/telemetry/Telemetry';
 import { ConsoleLogger } from '@flxbl-io/sfp-logger';
 import { Messages } from '@salesforce/core';
 import ReleaseDefinitionGenerator from '../../impl/release/ReleaseDefinitionGenerator';
@@ -82,6 +83,7 @@ export default class Generate extends SfpCommand {
             }
             console.log(errorMessage);
 
+            await finishTelemetry(1);
             process.exit(1);
         }
     }

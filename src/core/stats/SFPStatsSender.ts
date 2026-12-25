@@ -1,3 +1,4 @@
+import { recordMetric } from '../telemetry/Telemetry';
 import StatsDClient, { ClientOptions, StatsD } from 'hot-shots';
 import * as fs from 'fs-extra';
 import { EOL } from 'os';
@@ -54,6 +55,7 @@ export default class SFPStatsSender {
     }
 
     static logElapsedTime(metric: string, elapsedMilliSeconds: number, tags?: { [key: string]: string } | string[]) {
+        recordMetric('timer', metric, elapsedMilliSeconds);
         if (SFPStatsSender.client != null) SFPStatsSender.client.timing(metric, elapsedMilliSeconds, tags);
 
         //Native Datadog integration
@@ -72,6 +74,7 @@ export default class SFPStatsSender {
     }
 
     static logGauge(metric: string, value: number, tags?: { [key: string]: string } | string[]) {
+        recordMetric('gauge', metric, Number(value));
         if (SFPStatsSender.client != null) SFPStatsSender.client.gauge(metric, value, tags);
 
         //Native Metrics integration
@@ -90,6 +93,7 @@ export default class SFPStatsSender {
     }
 
     static logCount(metric: string, tags?: { [key: string]: string } | string[]) {
+        recordMetric('count', metric, 1);
         if (SFPStatsSender.client != null) SFPStatsSender.client.increment(metric, tags);
 
         //Native Metrics integration

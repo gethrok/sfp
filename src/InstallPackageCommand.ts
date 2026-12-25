@@ -1,3 +1,4 @@
+import { finishTelemetry } from './core/telemetry/Telemetry';
 import SfpCommand from './SfpCommand';
 import { Messages } from '@salesforce/core';
 import ArtifactFetcher, { Artifact } from './core/artifacts/ArtifactFetcher';
@@ -70,6 +71,7 @@ export default abstract class InstallPackageCommand extends SfpCommand {
                 console.log(
                     `Skipping task as artifact is missing, and 'SkipOnMissingArtifact' ${this.flags.skiponmissingartifact}`
                 );
+                await finishTelemetry(0);
                 process.exit(0);
             }
         } else this.artifact = artifacts[0];
