@@ -88,18 +88,30 @@ const externalAndEventFalseDefaults = [
     ...fieldFalseDefaults, 'isFilteringDisabled', 'isNameField', 'isSortingDisabled',
 ];
 
+function normalizeMetadata(root: Record<string, unknown>, type: string, fullName: string) {
+    if (!root || typeof root !== 'object') return;
+    if (type === 'CustomField') {
+        const flags = /^[^.]+__(?:x|e)\./i.test(fullName) ? externalAndEventFalseDefaults : fieldFalseDefaults;
+        for (const flag of flags) {
+            if (root[flag] === 'false') delete root[flag];
+        }
+    } else if (type === 'Flow') {
+        if (root.areMetricsLoggedToDataCloud === 'false') delete root.areMetricsLoggedToDataCloud;
+    } else if (type === 'PermissionSet') {
+        if (root.hasActivationRequired === 'false') delete root.hasActivationRequired;
+        const permissions = root.objectPermissions;
+        for (const entry of Array.isArray(permissions) ? permissions : [permissions]) {
+            if (entry?.viewAllFields === 'false') delete entry.viewAllFields;
+        }
+    }
+}
+
 function readSource(file: string, { type, fullName, strict }: Snapshot, forDisplay = false): string {
     const source = readFileSync(file, 'utf8').replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
     if (file.endsWith('-meta.xml')) {
         if (XMLValidator.validate(source) !== true) throw new Error(`Invalid metadata XML in ${path.basename(file)}`);
         const xml = parser.parse(source);
-        // Salesforce can add or omit these top-level field flags when they are false.
-        if (!strict && type === 'CustomField' && xml.CustomField) {
-            const flags = /^[^.]+__(?:x|e)\./i.test(fullName) ? externalAndEventFalseDefaults : fieldFalseDefaults;
-            for (const flag of flags) {
-                if (xml.CustomField[flag] === 'false') delete xml.CustomField[flag];
-            }
-        }
+        if (!strict) normalizeMetadata(xml[type], type, fullName);
         const normalized = canonical(xml, type === 'PermissionSet' || type === 'CustomMetadata');
         return forDisplay ? builder.build(normalized) : JSON.stringify(normalized);
     }

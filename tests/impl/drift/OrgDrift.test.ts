@@ -784,3 +784,38 @@ describe('terminal newlines in non-Apex source', () => {
             expect((await detectDrift(org, { ...options, strict: true })).drift).toBe(true);
         });
 });
+
+describe('metadata defaults in drift reports', () => {
+    it.each([
+        ['Flow', 'flows/Demo.flow', 'areMetricsLoggedToDataCloud'],
+        ['PermissionSet', 'permissionsets/Demo.permissionset', 'hasActivationRequired'],
+    ])('ignores only the explicit false default at the root of %s', async (type, file, flag) => {
+        const xml = (extra: string) => `<${type} ${namespace}><label>Demo</label>${extra}</${type}>`;
+        baseline({ [file + '-meta.xml']: xml('') });
+        live({ [file]: xml(`<${flag}>false</${flag}>`) });
+        expect((await detectDrift(org, options)).drift).toBe(false);
+        expect((await detectDrift(org, { ...options, strict: true })).drift).toBe(true);
+        live({ [file]: xml(`<${flag}>true</${flag}>`) });
+        expect((await detectDrift(org, options)).drift).toBe(true);
+        live({ [file]: xml(`<other><${flag}>false</${flag}></other>`) });
+        expect((await detectDrift(org, options)).drift).toBe(true);
+    });
+
+    it.each([['Account'], ['Account', 'Contact']].map(names => ({ names })))(
+        'retains actual access changes for $names while ignoring viewAllFields=false', async ({ names }) => {
+            const xml = (extra: string) => `<PermissionSet ${namespace}>${names.map(name =>
+                `<objectPermissions><object>${name}</object>${extra}</objectPermissions>`).join('')}</PermissionSet>`;
+            const disabled = '<viewAllFields>false</viewAllFields>';
+            baseline({ 'permissionsets/Demo.permissionset-meta.xml': xml(disabled) });
+            const check = (extra: string, strict = false) => {
+                live({ 'permissionsets/Demo.permissionset': xml(extra) });
+                return detectDrift(org, { ...options, strict, showDiff: true });
+            };
+            expect((await check('')).drift).toBe(false);
+            expect((await check('', true)).drift).toBe(true);
+            expect((await check('<viewAllFields>true</viewAllFields>')).drift).toBe(true);
+            const changed = await check('<viewAllRecords>false</viewAllRecords>');
+            expect(changed.findings[0].diffs[0]).toMatchObject({ patch: expect.stringContaining('viewAllRecords') });
+            expect(JSON.stringify(changed.findings)).not.toContain('viewAllFields');
+        });
+});
