@@ -73,6 +73,13 @@ function normalizeApex(source: string, keepIndent = false): string {
     return lines.map(line => keepIndent ? line.trimEnd() : line.trim()).filter(Boolean).join('\n') + '\n';
 }
 
+const textExtensions = new Map([
+    ['LightningComponentBundle', ['.js', '.html', '.css']],
+    ['AuraDefinitionBundle', ['.app', '.cmp', '.evt', '.intf', '.auradoc', '.design', '.js', '.css', '.svg']],
+    ['ApexPage', ['.page']],
+    ['ApexComponent', ['.component']],
+]);
+
 const fieldFalseDefaults = [
     'deprecated', 'externalId', 'trackHistory', 'trackFeedHistory', 'trackTrending',
     'required', 'unique', 'caseSensitive',
@@ -95,6 +102,12 @@ function readSource(file: string, { type, fullName, strict }: Snapshot, forDispl
         }
         const normalized = canonical(xml, type === 'PermissionSet' || type === 'CustomMetadata');
         return forDisplay ? builder.build(normalized) : JSON.stringify(normalized);
+    }
+    if (!strict && textExtensions.get(type)?.includes(path.extname(file))) {
+        // Salesforce can remove terminal newlines. Use one LF for readable unified diffs.
+        let end = source.length;
+        while (end && source[end - 1] === '\n') end--;
+        return end ? source.slice(0, end) + '\n' : '';
     }
     return source;
 }

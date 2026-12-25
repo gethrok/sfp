@@ -78,7 +78,11 @@ Changes to or from `true` remain visible. The rules leave nested settings and ch
 sfp org drift -o production --scope mycompany -t CustomField --strict --show-diff
 ```
 
-`--strict` disables only these field defaults for both detection and displayed diffs. XML formatting and Apex whitespace normalization still apply.
+### Other drift comparison rules
+
+- For LWC JavaScript, HTML and CSS, Aura text resources and Visualforce pages and components, SFP ignores terminal newline differences. Leading and internal blank lines, indentation and trailing spaces remain significant.
+
+`--strict` disables the default-value and terminal newline rules for both detection and displayed diffs. XML formatting and Apex whitespace normalization still apply.
 
 ### Continue after a package error
 

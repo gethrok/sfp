@@ -744,3 +744,34 @@ describe('multi-org drift', () => {
         expect(create).not.toHaveBeenCalled();
     });
 });
+
+describe('terminal newlines in non-Apex source', () => {
+    it('ignores only final line breaks in LWC text files and retains them in strict mode', async () => {
+        const bundle = {
+            'lwc/example/example.js-meta.xml': `<LightningComponentBundle ${namespace}><apiVersion>64.0</apiVersion></LightningComponentBundle>`,
+            'lwc/example/example.js': 'export default class Example {}',
+            'lwc/example/example.html': '<template>Text</template>',
+            'lwc/example/example.css': 'div { color: red; }',
+        };
+        baseline(Object.fromEntries(Object.entries(bundle).map(([name, text]) => [name, text + '\r\n\r\n'])));
+        live(bundle);
+        expect((await detectDrift(org, options)).drift).toBe(false);
+        const strict = await detectDrift(org, { ...options, strict: true, showDiff: true });
+        expect(strict.findings[0].files).toEqual(['example.css', 'example.html', 'example.js']);
+        expect(strict.findings[0].diffs[0]).toMatchObject({ patch: expect.stringContaining('No newline at end of file') });
+        live({ ...bundle, 'lwc/example/example.js': bundle['lwc/example/example.js'] + ' ' });
+        const changed = await detectDrift(org, { ...options, showDiff: true });
+        expect(changed.findings[0].files).toEqual(['example.js']);
+        expect(JSON.stringify(changed.findings)).not.toContain('No newline at end of file');
+    });
+
+    it.each([['pages', 'page', 'ApexPage'], ['components', 'component', 'ApexComponent']])(
+        'handles %s with and without terminal line breaks', async (folder, ext, type) => {
+            const file = `${folder}/Demo.${ext}`;
+            const meta = `<${type} ${namespace}><apiVersion>64.0</apiVersion></${type}>`;
+            baseline({ [file]: '<div/>', [file + '-meta.xml']: meta });
+            live({ [file]: '<div/>\n', [file + '-meta.xml']: meta });
+            expect((await detectDrift(org, options)).summary.unchanged).toBe(1);
+            expect((await detectDrift(org, { ...options, strict: true })).drift).toBe(true);
+        });
+});
