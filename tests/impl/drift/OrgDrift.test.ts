@@ -144,6 +144,60 @@ it('ignores trailing whitespace at the end of Apex source and distinguishes clas
     expect((await detectDrift(org, options)).findings[0].files).toEqual(['Hello.cls', 'Hello.cls-meta.xml']);
 });
 
+it('ignores blank lines, indentation and trailing spaces in Apex classes but keeps comment and code edits', async () => {
+    const body = '/**\n * @File Name : Hello.cls\n */\npublic class Hello {\n    Integer count = 1;\n}';
+    baseline({ ...classes, 'classes/Hello.cls': '\n' + body + '\n' });
+    const formatted = body.replace('    Integer', ' \n\tInteger').replace(/\n/g, '  \r\n') + '\t\n';
+    live({ ...classes, 'classes/Hello.cls': formatted });
+    const withDiff = { ...options, showDiff: true };
+    expect(await detectDrift(org, withDiff)).toMatchObject({ complete: true, drift: false, findings: [], summary: { unchanged: 1 } });
+
+    for (const [before, after] of [['Hello.cls', 'Other.cls'], ['count = 1', 'count = 2']]) {
+        live({ ...classes, 'classes/Hello.cls': formatted.replace(before, after) });
+        const report = await detectDrift(org, withDiff);
+        const diff = report.findings[0].diffs[0];
+        if (!('patch' in diff)) throw new Error(diff.omitted);
+        const edits = diff.patch.split('\n').filter(line => /^[+-](?![+-])/.test(line));
+        expect(edits).toEqual([expect.stringContaining(before), expect.stringContaining(after)]);
+    }
+});
+
+it('normalizes Apex trigger formatting while preserving changes to trigger logic', async () => {
+    const trigger = (body: string) => ({
+        'triggers/Hello.trigger': body,
+        'triggers/Hello.trigger-meta.xml': `<ApexTrigger ${namespace}><apiVersion>64.0</apiVersion><status>Active</status></ApexTrigger>`,
+    });
+    const body = 'trigger Hello on Account (before insert) {\n    System.debug(Trigger.size);\n}';
+    baseline(trigger(body));
+    const formatted = '\n\t' + body.replace('    System', '  \n\tSystem') + '  \n\n';
+    live(trigger(formatted));
+    expect((await detectDrift(org, options)).summary.unchanged).toBe(1);
+    live(trigger(formatted.replace('before insert', 'after insert')));
+    expect((await detectDrift(org, options)).findings[0].files).toEqual(['Hello.trigger']);
+});
+
+it('preserves indentation, trailing spaces and blank lines in multiline Apex strings', async () => {
+    const body = "public class Hello {\n    String text = '''\n  first  \n\nsecond\n''';\n}";
+    baseline({ ...classes, 'classes/Hello.cls': body });
+    live({ ...classes, 'classes/Hello.cls': body.replace('    String', '\n\tString') });
+    expect((await detectDrift(org, options)).summary.unchanged).toBe(1);
+    for (const changed of [body.replace('  first', ' first'), body.replace('first  ', 'first'), body.replace('\n\n', '\n')]) {
+        live({ ...classes, 'classes/Hello.cls': changed });
+        const report = await detectDrift(org, { ...options, showDiff: true });
+        expect(report.findings[0]).toMatchObject({ status: 'modified', diffs: [{ patch: expect.stringContaining('@@') }] });
+    }
+});
+
+it('keeps whitespace changes in non-Apex source visible', async () => {
+    const bundle = {
+        'lwc/example/example.js': 'export default class Example {}\n',
+        'lwc/example/example.js-meta.xml': `<LightningComponentBundle ${namespace}><apiVersion>64.0</apiVersion></LightningComponentBundle>`,
+    };
+    baseline(bundle);
+    live({ ...bundle, 'lwc/example/example.js': '\n' + bundle['lwc/example/example.js'] });
+    expect((await detectDrift(org, options)).findings[0].files).toEqual(['example.js']);
+});
+
 it('shows installed-to-org unified diffs only on request, preserving whitespace inside Apex literals', async () => {
     const body = "public class Hello {\n    String label = 'NF Sequence';\n}\n";
     baseline({ ...classes, 'classes/Hello.cls': body });
@@ -263,6 +317,70 @@ it.each([['true', ''], ['', 'true'], ['true', 'false'], ['false', 'true']])(
         });
     }
 );
+
+describe('CustomField defaults in drift reports', () => {
+    function setup(object: string, packaged: string, retrieved: string) {
+        baseline({
+            [`objects/${object}/${object}.object-meta.xml`]: '<CustomObject><label>Example</label></CustomObject>',
+            [`objects/${object}/fields/Test__c.field-meta.xml`]: `<CustomField ${namespace}>${field}${packaged}</CustomField>`,
+        });
+        live({ [`objects/${object}.object`]: `<CustomObject ${namespace}><fields>${field}${retrieved}</fields></CustomObject>` });
+    }
+
+    const disabled = (...names: string[]) => names.map(name => `<${name}>false</${name}>`).join('');
+    const external = ['isFilteringDisabled', 'isNameField', 'isSortingDisabled'];
+    const combinations = [
+        ['trackHistory', 'trackTrending'], ['required', 'trackTrending', 'unique'],
+        ['trackTrending'], ['trackHistory'], [...external, 'required', 'unique'],
+        ['required', 'trackTrending'], ['trackTrending', 'unique'], ['trackFeedHistory'],
+        ['unique'], ['trackFeedHistory', 'trackHistory'], [...external, 'required'], ['caseSensitive'],
+    ];
+
+    it.each(combinations.map(flags => ({ flags })))('ignores omitted false values for $flags', async ({ flags }) => {
+        const object = flags.includes('isNameField') ? 'ns__Orders__x' : 'Opportunity';
+        const before = disabled(...flags.slice(1));
+        const after = disabled(flags[0]);
+        for (const [installedXml, orgXml] of [[before, after], [after, before]]) {
+            setup(object, installedXml, orgXml);
+            expect(await detectDrift(org, { ...options, showDiff: true })).toMatchObject({
+                complete: true, drift: false, findings: [], summary: { unchanged: 1 },
+            });
+        }
+    });
+
+    it.each([...new Set(combinations.flat())])('retains true changes for %s in the patch', async flag => {
+        const object = external.includes(flag) ? 'Orders__x' : 'Account';
+        const enabled = `<${flag}>true</${flag}>`;
+        for (const [before, after, sign] of [[disabled(flag), enabled, '+'], [enabled, '', '-']]) {
+            setup(object, before, after);
+            const report = await detectDrift(org, { ...options, showDiff: true });
+            expect(report.findings[0]).toMatchObject({
+                status: 'modified', diffs: [{ patch: expect.stringContaining(`${sign}  ${enabled}`) }],
+            });
+        }
+    });
+
+    it('preserves external flags on ordinary objects and unrelated or nested false values', async () => {
+        setup('Orders__c', disabled(...external, 'required', 'defaultValue') +
+            '<valueSet><restricted>false</restricted></valueSet>', '');
+        const report = await detectDrift(org, { ...options, showDiff: true });
+        const diff = report.findings[0].diffs[0];
+        if (!('patch' in diff)) throw new Error(diff.omitted);
+        for (const flag of [...external, 'defaultValue', 'restricted']) expect(diff.patch).toContain(disabled(flag));
+        expect(diff.patch).not.toContain('<required>');
+    });
+
+    it('shows explicit defaults on both sides with --strict --show-diff', async () => {
+        setup('Orders__x', disabled('externalId', 'trackTrending', 'isNameField'), disabled('trackHistory', 'deprecated'));
+        jest.spyOn(Org, 'create').mockResolvedValue(org);
+        const report = await runDriftCommand('uat', { strict: true, 'show-diff': true });
+        const diff = report.findings[0].diffs[0];
+        if (!('patch' in diff)) throw new Error(diff.omitted);
+        for (const flag of ['externalId', 'trackTrending', 'isNameField']) expect(diff.patch).toContain('-  ' + disabled(flag));
+        for (const flag of ['trackHistory', 'deprecated']) expect(diff.patch).toContain('+  ' + disabled(flag));
+        expect((await runDriftCommand('uat')).drift).toBe(false);
+    });
+});
 
 it('detects changed and added files in a Lightning bundle', async () => {
     const bundle = {

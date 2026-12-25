@@ -44,6 +44,23 @@ Use package names from the installation records and Salesforce metadata type nam
 
 `--exclude-packages` removes named packages from the selection before SFP downloads or extracts them. You can repeat the flag or separate names with commas. When combined with `--packages`, exclusions apply last. Names absent from the org have no effect. At least one package must remain. The report covers only the remaining packages and can still be complete.
 
+### Compare CustomField defaults
+
+Salesforce can omit field settings when retrieving metadata. By default, drift treats an omitted flag and an explicit `false` as equivalent for the following top-level `CustomField` elements.
+
+| Scope | Flags |
+| --- | --- |
+| All fields | `deprecated`, `externalId`, `trackHistory`, `trackFeedHistory`, `trackTrending`, `required`, `unique`, `caseSensitive` |
+| Additional flags on external objects (`__x`) | `isFilteringDisabled`, `isNameField`, `isSortingDisabled` |
+
+Changes to or from `true` remain visible. The rules leave nested settings and checkbox `defaultValue` untouched. To see which flags were explicitly set on each side, run
+
+```sh
+sfp org drift -o production --scope mycompany -t CustomField --strict --show-diff
+```
+
+`--strict` disables only these field defaults for both detection and displayed diffs. XML formatting and Apex whitespace normalization still apply.
+
 ### Continue after a package error
 
 ```sh
@@ -160,8 +177,7 @@ jq -r '.findings[]? | select(.status == "modified") | [.package, .type, .fullNam
 - The command requires at least one full source or unlocked artifact. Data, diff and unknown package types are listed as skipped because they lack a complete metadata snapshot. SFP needs a matching archive to identify the package type. If no components match the selected types, the check fails unless you request an inventory with `--include-unexpected`.
 - Supported types are `ApexClass`, `ApexTrigger`, `ApexPage`, `ApexComponent`, `LightningComponentBundle`, `AuraDefinitionBundle`, `CustomField`, `ValidationRule`, `Flow`, `CustomMetadata` and `PermissionSet`. Other types and business data are outside this check.
 - SFP compares metadata by type and full name. It honors the artifact's source ignore rules, normalizes line endings and UTF-8 byte order marks, and ignores XML declarations, indentation and property order. It retains repeated element order for Flows and picklists. Reordered permission entries and custom metadata values are treated as equivalent.
-- For `CustomField`, SFP treats omitted `deprecated` and `externalId` flags as equivalent to explicit `false` values. A change to or from `true` still counts as drift.
-- For `ApexClass`, SFP ignores trailing whitespace at the end of the `.cls` file. It compares the class body and `.cls-meta.xml` separately. Check `findings[].files` to see which file changed.
+- For Apex classes (`.cls`) and triggers (`.trigger`), `sfp org drift` ignores blank lines, indentation and trailing whitespace outside string literals. It preserves whitespace inside strings, including triple-quoted multiline strings, and detects edits to code and comment text. Diff line numbers refer to the normalized source. Companion metadata XML is compared separately.
 - Retrieval uses batches of up to 500 components. `--waittime 20` allows 20 minutes per batch instead of the default 10. Salesforce permissions and inventory limits determine what the user can see.
 - An absent or incomplete installation history, multiple archives for one version, or conflicting ownership of a component prevents a reliable baseline. Check the release records and narrow the artifact directory or package selection. Installation records can be stale if a deployment skipped artifact updates.
 - Run `sfp org drift --help` for the available flags.

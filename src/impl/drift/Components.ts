@@ -1,4 +1,5 @@
 import { ComponentSet, SourceComponent } from '@salesforce/source-deploy-retrieve';
+import { ApexLexer, ApexParserFactory, ThrowingErrorListener } from '@apexdevtools/apex-parser';
 import { createHash } from 'node:crypto';
 import { readFileSync, statSync } from 'node:fs';
 import path from 'node:path';
@@ -17,6 +18,7 @@ export interface Member {
 
 export interface Snapshot extends Member {
     files: Map<string, { hash: string; path: string }>;
+    strict: boolean;
 }
 
 export type FileDiff = { file: string; patch: string } | { file: string; omitted: string };
@@ -45,47 +47,82 @@ function canonical(value: unknown, unordered: boolean): unknown {
         .map(([name, item]) => [name, canonical(item, unordered)]));
 }
 
-function normalizedSource(file: string, type: string, forDisplay = false): string {
+function isApexSource(file: string, type: string): boolean {
+    return (type === 'ApexClass' && file.endsWith('.cls')) || (type === 'ApexTrigger' && file.endsWith('.trigger'));
+}
+
+function normalizeApex(source: string, keepIndent = false): string {
+    const lines = source.split('\n');
+    // Join lines inside each literal before trimming so its whitespace remains data.
+    if (source.includes("'''")) {
+        const lexer = ApexParserFactory.createLexer(source);
+        lexer.addErrorListener(ThrowingErrorListener.INSTANCE);
+        try {
+            for (let token = lexer.nextToken(); token.type !== ApexLexer.EOF; token = lexer.nextToken()) {
+                if (token.type !== ApexLexer.MultilineStringLiteral) continue;
+                const start = token.line - 1;
+                const end = lexer.line - 1;
+                lines[end] = lines.slice(start, end + 1).join('\n');
+                lines.fill('', start, end);
+            }
+        } catch {
+            // If the lexer cannot identify literals safely, keep the original text.
+            return source;
+        }
+    }
+    return lines.map(line => keepIndent ? line.trimEnd() : line.trim()).filter(Boolean).join('\n') + '\n';
+}
+
+const fieldFalseDefaults = [
+    'deprecated', 'externalId', 'trackHistory', 'trackFeedHistory', 'trackTrending',
+    'required', 'unique', 'caseSensitive',
+];
+const externalFieldFalseDefaults = [
+    ...fieldFalseDefaults, 'isFilteringDisabled', 'isNameField', 'isSortingDisabled',
+];
+
+function readSource(file: string, { type, fullName, strict }: Snapshot, forDisplay = false): string {
     const source = readFileSync(file, 'utf8').replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
     if (file.endsWith('-meta.xml')) {
         if (XMLValidator.validate(source) !== true) throw new Error(`Invalid metadata XML in ${path.basename(file)}`);
         const xml = parser.parse(source);
         // Salesforce can add or omit these top-level field flags when they are false.
-        if (type === 'CustomField' && xml.CustomField) {
-            for (const flag of ['deprecated', 'externalId']) {
+        if (!strict && type === 'CustomField' && xml.CustomField) {
+            const flags = /^[^.]+__x\./i.test(fullName) ? externalFieldFalseDefaults : fieldFalseDefaults;
+            for (const flag of flags) {
                 if (xml.CustomField[flag] === 'false') delete xml.CustomField[flag];
             }
         }
         const normalized = canonical(xml, type === 'PermissionSet' || type === 'CustomMetadata');
         return forDisplay ? builder.build(normalized) : JSON.stringify(normalized);
     }
-    if (type === 'ApexClass' && file.endsWith('.cls')) return source.trimEnd() + '\n';
     return source;
 }
 
-function snapshot(component: SourceComponent): Snapshot {
+function snapshot(component: SourceComponent, strict: boolean): Snapshot {
     const type = component.type.name;
-    const files: Snapshot['files'] = new Map();
+    const item: Snapshot = { type, fullName: component.fullName, files: new Map(), strict };
     const bundle = component.content && statSync(component.content).isDirectory();
     const paths = component.walkContent();
     if (component.xml) paths.push(component.xml);
     for (const file of new Set(paths)) {
         const name = bundle ? path.relative(component.content, file).split(path.sep).join('/') : path.basename(file);
-        const hash = createHash('sha256').update(normalizedSource(file, type)).digest('hex');
-        files.set(name, { hash, path: file });
+        const source = readSource(file, item);
+        const hash = createHash('sha256').update(isApexSource(file, type) ? normalizeApex(source) : source).digest('hex');
+        item.files.set(name, { hash, path: file });
     }
-    if (!files.size) throw new Error(`No source files for ${type} ${component.fullName}`);
-    return { type, fullName: component.fullName, files };
+    if (!item.files.size) throw new Error(`No source files for ${type} ${component.fullName}`);
+    return item;
 }
 
-export function snapshots(set: ComponentSet, types: string[]): Map<string, Snapshot> {
+export function snapshots(set: ComponentSet, types: string[], strict = false): Map<string, Snapshot> {
     const result = new Map<string, Snapshot>();
     for (const component of set.getSourceComponents()) {
         // Object children may be returned separately or under a CustomObject parent.
         const members = component.type.name === 'CustomObject' ? component.getChildren() : [component];
         for (const member of members) {
             if (!types.includes(member.type.name)) continue;
-            const item = snapshot(member);
+            const item = snapshot(member, strict);
             const id = key(item);
             const existing = result.get(id);
             if (existing && changedFiles(existing, item).length) throw new Error(`Conflicting source files for ${id}`);
@@ -105,11 +142,16 @@ export function fileDiff(expected: Snapshot, actual: Snapshot, file: string): Fi
     const before = expected.files.get(file);
     const after = actual.files.get(file);
     try {
+        const installed = before ? readSource(before.path, expected, true) : '';
+        const org = after ? readSource(after.path, actual, true) : '';
+        const apex = isApexSource(file, expected.type);
+        // jsdiff can retain indentation for display, but its line trimming also affects literal content.
+        const keepIndent = apex && !installed.includes("'''") && !org.includes("'''");
         const patch = createTwoFilesPatch(
             before ? `installed/${file}` : '/dev/null', after ? `org/${file}` : '/dev/null',
-            before ? normalizedSource(before.path, expected.type, true) : '',
-            after ? normalizedSource(after.path, actual.type, true) : '',
-            undefined, undefined, { headerOptions: FILE_HEADERS_ONLY, context: 3, maxEditLength: 2000 }
+            apex && before ? normalizeApex(installed, keepIndent) : installed,
+            apex && after ? normalizeApex(org, keepIndent) : org,
+            undefined, undefined, { headerOptions: FILE_HEADERS_ONLY, context: 3, maxEditLength: 2000, ignoreWhitespace: keepIndent }
         );
         if (patch === undefined || Buffer.byteLength(patch) > 65536) {
             return { file, omitted: 'Diff exceeds 2,000 edited lines or 64 KiB.' };

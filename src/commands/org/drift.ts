@@ -32,6 +32,7 @@ export default class Drift extends Command {
         alias: Flags.string({ description: 'Override the target org alias when selecting aliasfy folders.' }),
         waittime: Flags.integer({ default: 10, min: 1, description: 'Minutes to wait per metadata retrieval.' }),
         'include-unexpected': Flags.boolean({ description: 'List unmanaged org components outside the baseline for selected types.' }),
+        strict: Flags.boolean({ description: 'Report differences between omitted CustomField flags and explicit false values.' }),
         'show-diff': Flags.boolean({ aliases: ['diff'],
             description: 'Include unified diffs from installed files to org files. May expose sensitive source and metadata.' }),
         'fail-on-drift': Flags.boolean({ description: 'Exit with code 2 on confirmed drift. Incomplete checks exit with code 1.' }),
@@ -45,7 +46,7 @@ export default class Drift extends Command {
         const report = await detectDrift(org, {
             alias: flags.alias ?? targetAlias, artifactDir: flags.artifactdir, scope: flags.scope, packages: flags.packages,
             excludePackages: flags['exclude-packages'], ignoreErrors: flags['ignore-errors'],
-            showDiff: flags['show-diff'],
+            showDiff: flags['show-diff'], strict: flags.strict,
             types: flags.types ?? supportedTypes, includeUnexpected: flags['include-unexpected'], waitMinutes: flags.waittime,
         });
         if (!this.jsonEnabled()) this.printReport(flags.targetorg, report);

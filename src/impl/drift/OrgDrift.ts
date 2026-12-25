@@ -42,7 +42,7 @@ async function compareBatch(org: Org, batch: Expected[], output: string, options
         throw new Error(`Salesforce metadata retrieval ${result.response.id} did not succeed (${result.response.status}).`);
     }
 
-    const actual = snapshots(result.components, report.types);
+    const actual = snapshots(result.components, report.types, options.strict);
     const missing = new Set<string>();
     for (const message of [result.response.messages ?? []].flat()) {
         const match = /(?:Entity|component) of type '([^']+)' named '([^']+)' (?:cannot be found|was not found|does not exist)/i.exec(message.problem);

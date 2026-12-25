@@ -15,6 +15,7 @@ export interface BaselineOptions {
     packages?: string[];
     excludePackages?: string[];
     ignoreErrors?: boolean;
+    strict?: boolean;
     alias?: string;
     types: string[];
     includeUnexpected?: boolean;
@@ -139,7 +140,7 @@ async function packageSnapshots(
     }
     const { source, folder } = await sourceDirectory(artifact.sourceDirectoryPath, pkg, org, options.alias);
     if (folder) pkg.folder = folder;
-    return snapshots(ComponentSet.fromSource(source), options.types);
+    return snapshots(ComponentSet.fromSource(source), options.types, options.strict);
 }
 
 export async function installedBaseline(org: Org, options: BaselineOptions, temp: string) {
