@@ -9,7 +9,7 @@ import { createSync } from 'tar';
 import Drift from '../../../src/commands/org/drift';
 import * as aliases from '../../../src/core/utils/AliasList';
 import { supportedTypes } from '../../../src/impl/drift/Components';
-import { detectDrift, DriftOptions } from '../../../src/impl/drift/OrgDrift';
+import { detectDrift, DriftOptions, DriftReport } from '../../../src/impl/drift/OrgDrift';
 
 const namespace = 'xmlns="http://soap.sforce.com/2006/04/metadata"';
 const apex = `<ApexClass ${namespace}><apiVersion>64.0</apiVersion><status>Active</status></ApexClass>`;
@@ -58,10 +58,10 @@ function live(files: Record<string, string>, messages?: unknown) {
 
 function runDriftCommand(targetorg: string, extraFlags = {}) {
     const command: Drift = Object.assign(Object.create(Drift.prototype), {
-        parse: async () => ({ flags: { artifactdir: dir, targetorg, waittime: 1, ...extraFlags } }),
+        parse: async () => ({ flags: { artifactdir: dir, targetorg: [targetorg], waittime: 1, ...extraFlags } }),
         jsonEnabled: () => true,
     });
-    return command.run();
+    return command.run() as Promise<DriftReport>;
 }
 
 beforeEach(() => {
@@ -677,4 +677,70 @@ it('distinguishes order-sensitive Flow changes from reordered permission entries
     const report = await detectDrift(org, options);
     expect(report.summary).toMatchObject({ modified: 1, unchanged: 1 });
     expect(report.findings[0].type).toBe('Flow');
+});
+
+describe('multi-org drift', () => {
+    const initial = process.exitCode;
+    afterEach(() => { process.exitCode = initial; });
+
+    async function compare(targetorg: string[], extraFlags = {}, log?: jest.Mock) {
+        const command: Drift = Object.assign(Object.create(Drift.prototype), {
+            parse: async () => ({ flags: { artifactdir: dir, targetorg, waittime: 1, 'fail-on-drift': true, ...extraFlags } }),
+            jsonEnabled: () => !log, log,
+        });
+        const result = await command.run();
+        if (!('matrix' in result)) throw new Error('Expected a comparison');
+        return result;
+    }
+
+    it('uses each target alias, preserves patches, and distinguishes unchanged from outside the baseline', async () => {
+        baseline({
+            'main/one/classes/Hello.cls': 'public class Hello { String changed; }',
+            'main/one/classes/Hello.cls-meta.xml': apex,
+            'main/two/classes/Hello.cls': classes['classes/Hello.cls'],
+            'main/two/classes/Hello.cls-meta.xml': apex,
+            'main/three/classes/Other.cls': 'public class Other {}',
+            'main/three/classes/Other.cls-meta.xml': apex,
+        }, {}, { aliasfy: true });
+        live({ ...classes, 'classes/Other.cls': 'public class Other {}', 'classes/Other.cls-meta.xml': apex });
+        jest.spyOn(Org, 'create').mockResolvedValue(org);
+        const log = jest.fn();
+        const result = await compare(['one', 'two', 'three'], { 'show-diff': true }, log);
+        expect(result.matrix).toEqual([{ type: 'ApexClass', fullName: 'Hello',
+            statuses: { one: 'modified', two: 'unchanged', three: 'outside-baseline' } }]);
+        expect(result.orgs[0].report.findings[0].diffs[0]).toHaveProperty('patch');
+        expect(result.orgs[1].report.packages[0].folder).toBe(path.join('main', 'two'));
+        expect(log.mock.calls[0][0]).toContain('outside-baseline');
+        expect(result.complete).toBe(true);
+        expect(process.exitCode).toBe(2);
+    });
+
+    it('continues past failed authorization and incomplete package checks without reporting a match', async () => {
+        baseline(classes);
+        live({ ...classes, 'classes/Hello.cls': 'public class Hello { String changed; }' });
+        jest.spyOn(Org, 'create').mockRejectedValueOnce(new Error('authorization failed')).mockResolvedValue(org);
+        query.mockResolvedValueOnce({ records: [{ ...installed, Version__c: '9.0.0.9' }], done: true });
+        const result = await compare(['bad', 'older', 'ready'], { 'ignore-errors': true });
+        expect(result.orgs[0].error).toBe('authorization failed');
+        expect(result.orgs[1].report.packages[0].status).toBe('unverified');
+        expect(result.matrix[0].statuses).toEqual({ bad: 'unverified', older: 'unverified', ready: 'modified' });
+        expect(result).toMatchObject({ complete: false, drift: true });
+        expect(process.exitCode).toBe(1);
+    });
+
+    it('returns an empty matrix when all checked metadata matches', async () => {
+        baseline(classes);
+        live(classes);
+        jest.spyOn(Org, 'create').mockResolvedValue(org);
+        process.exitCode = 0;
+        expect(await compare(['one', 'two'])).toMatchObject({ complete: true, drift: false, matrix: [] });
+        expect(process.exitCode).toBe(0);
+    });
+
+    it('rejects duplicate aliases and ambiguous folder overrides before connecting', async () => {
+        const create = jest.spyOn(Org, 'create');
+        await expect(compare(['one', 'one'])).rejects.toThrow('only once');
+        await expect(compare(['one', 'two'], { alias: 'prod' })).rejects.toThrow('--alias');
+        expect(create).not.toHaveBeenCalled();
+    });
 });

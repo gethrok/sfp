@@ -110,7 +110,7 @@ async function findUnexpected(org: Org, expected: Map<string, Expected>, report:
     }
 }
 
-export async function detectDrift(org: Org, options: DriftOptions): Promise<DriftReport> {
+export async function detectDrift(org: Org, options: DriftOptions, owners?: Map<string, string>): Promise<DriftReport> {
     const unsupported = options.types.filter(type => !supportedTypes.includes(type));
     if (unsupported.length) throw new Error(`Unsupported metadata type: ${unsupported.join(', ')}. Choose from ${supportedTypes.join(', ')}.`);
     if (options.includeUnexpected && (options.packages?.length || options.excludePackages?.length)) {
@@ -119,6 +119,7 @@ export async function detectDrift(org: Org, options: DriftOptions): Promise<Drif
     const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'sfp-drift-'));
     try {
         const { expected, packages } = await installedBaseline(org, options, temp);
+        if (owners) for (const [id, member] of expected) owners.set(id, member.package);
         const members = [...expected.values()];
         const report: DriftReport = {
             baseline: 'installed', packages,

@@ -32,6 +32,25 @@ sfp org drift -o production --scope mycompany
 
 For a package named `billing` installed at `1.2.3.4`, the command requests `@mycompany/billing_sfpowerscripts_artifact@1.2.3-4` with npm lifecycle scripts disabled. It uses npm's existing configuration. Keep tokens in your CI secret store. By default, a local archive with the right version but a conflicting commit stops the check.
 
+### Compare several orgs
+
+Authorize each target in the same runner. Repeat `-o` or comma-separate the aliases.
+
+```sh
+sfp org drift -o apollon-prod,kces-prod,wbh-prod -o efh-prod,klett-owb-prod --scope mycompany --ignore-errors
+```
+
+SFP checks each org sequentially against its own installed versions and alias folders. Different versions alone do not count as drift. Use each deployed alias as the target because a shared `--alias` override is ambiguous. Package and type filters apply to every org.
+
+The matrix contains one row per metadata type and full name with a finding in any org. An `unchanged` cell means SFP verified that component against the org's own baseline. A component outside the selected baseline is marked `outside-baseline`. An inconclusive check is marked `unverified`. A failed org does not prevent later checks. Use `--ignore-errors` to continue within a failed package’s org as well.
+
+```sh
+sfp org drift -o apollon-prod,efh-prod --scope mycompany --json > comparison.json
+jq '.matrix[] | select(.statuses["efh-prod"] == "modified")' comparison.json
+```
+
+Multi-org JSON includes `matrix`, `orgs`, `baseline`, `complete` and `drift`. Each entry in `orgs` has a `target` and either its single-org `report` (including optional diffs) or an `error` message. Any failed or incomplete scan sets exit code 1, taking precedence over code 2 for `--fail-on-drift`. Single-target runs retain the original output format.
+
 ### Narrow the comparison
 
 ```sh
