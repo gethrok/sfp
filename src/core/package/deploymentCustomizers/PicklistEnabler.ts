@@ -1,3 +1,4 @@
+import { retryRead } from '../../utils/NetworkRetry';
 import SFPLogger, { Logger, LoggerLevel } from '@flxbl-io/sfp-logger';
 import { ComponentSet, registry } from '@salesforce/source-deploy-retrieve';
 import SfpPackage, { PackageType } from '../SfpPackage';
@@ -156,7 +157,7 @@ export default class PicklistEnabler implements DeploymentCustomizer {
         if (response && Array.isArray(response) && response.length > 0 && response[0].attributes) {
             let responseUrl = response[0].attributes.url;
             let fieldId = responseUrl.slice(responseUrl.lastIndexOf('.') + 1);
-            let responsePicklist = await conn.tooling.sobject('CustomField').find({ Id: fieldId });
+            let responsePicklist = await retryRead(() => conn.tooling.sobject('CustomField').find({ Id: fieldId }));
 
             if (responsePicklist) {
                 return responsePicklist[0];

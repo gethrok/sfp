@@ -1,3 +1,4 @@
+import { pollTransfer } from '../utils/NetworkRetry';
 import SFPLogger, {
     COLOR_ERROR,
     COLOR_HEADER,
@@ -184,10 +185,7 @@ export default class DeploySourceToOrgImpl implements DeploymentExecutor {
 
         // Wait for polling to finish and get the DeployResult object
         const hoursInWaitTime = Number(this.deploymentOptions.waitTime) / 60;
-        const result = await deploy.pollStatus({
-            timeout: Duration.hours(hoursInWaitTime),
-        });
-        return result;
+        return pollTransfer(deploy, Duration.hours(hoursInWaitTime));
     }
 
     //For compatibility with cli output

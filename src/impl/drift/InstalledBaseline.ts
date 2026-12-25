@@ -1,3 +1,4 @@
+import { retryRead } from '../../core/utils/NetworkRetry';
 import { Org } from '@salesforce/core';
 import { ComponentSet } from '@salesforce/source-deploy-retrieve';
 import { execFileSync } from 'node:child_process';
@@ -51,10 +52,10 @@ export function markUnverified(pkg: BaselinePackage, error: unknown) {
 async function installedRecords(org: Org, { packages, excludePackages }: BaselineOptions): Promise<Installed[]> {
     // The usual installed-artifact helper turns a failed query into an empty list. A drift check must fail instead.
     const conn = org.getConnection();
-    const result = await conn.query<Installed>(
+    const result = await retryRead(() => conn.query<Installed>(
         'SELECT Name, Version__c, CommitId__c FROM SfpowerscriptsArtifact2__c ORDER BY Name',
         { autoFetch: true, maxFetch: 50000 }
-    );
+    ));
     if (!result.done) throw new Error('The installed artifact query was incomplete.');
     const selected = result.records.filter(record => !packages?.length || packages.includes(record.Name));
     for (const name of packages ?? []) {

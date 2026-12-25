@@ -62,6 +62,12 @@ For GitHub Packages, configure `@gethrok:registry=https://npm.pkg.github.com` in
 
 The release publishes `ghcr.io/gethrok/sfp:39.8.1` and `ghcr.io/gethrok/sfp-lite:39.8.1`. Pin an explicit version or image digest in CI. To roll back, reinstall the previous tarball or restore the previous image digest.
 
+### Salesforce network retries
+
+SFP retries transient connection errors on SOQL and Tooling queries, installed artifact reads, drift inventories and status checks for metadata transfers and package installations. Delays use exponential backoff with jitter and a 30-second cap. Set `SFP_NETWORK_RETRIES` to an integer from 0 to 10 to control the number of additional attempts (default 3, 0 disables these retries). Diagnostics go to stderr.
+
+Retries resume polling the same job within its original timeout. This policy never resubmits a deployment or package installation. Salesforce SDK retries and the separate `--retryonfailure` option still apply independently.
+
 ### Build and verify locally
 
 Run from the repository root:

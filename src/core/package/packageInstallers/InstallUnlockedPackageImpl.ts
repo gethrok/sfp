@@ -1,3 +1,4 @@
+import { retryRead } from '../../utils/NetworkRetry';
 import SFPLogger, { COLOR_KEY_MESSAGE, COLOR_SUCCESS, Logger, LoggerLevel } from '@flxbl-io/sfp-logger';
 import PackageMetadataPrinter from '../../display/PackageMetadataPrinter';
 import SFPOrg from '../../org/SFPOrg';
@@ -33,7 +34,7 @@ export default class InstallUnlockedPackageImpl {
         });
 
         const request: PackageInstallCreateRequest = {
-            SubscriberPackageVersionKey: await subscriberPackageVersion.getId(),
+            SubscriberPackageVersionKey: await retryRead(() => subscriberPackageVersion.getId()),
             Password: this.installationOptions.installationkey as PackageInstallCreateRequest['Password'],
             ApexCompileType: 'package' as PackageInstallCreateRequest['ApexCompileType'],
             SecurityType: this.installationOptions.securitytype as PackageInstallCreateRequest['SecurityType'],
@@ -50,7 +51,7 @@ export default class InstallUnlockedPackageImpl {
             this.logger
         );
         while (status == 'IN_PROGRESS') {
-            pkgInstallRequest = await SubscriberPackageVersion.getInstallRequest(pkgInstallRequest.Id, connection);
+            pkgInstallRequest = await retryRead(() => SubscriberPackageVersion.getInstallRequest(pkgInstallRequest.Id, connection));
             status = this.parseStatus(
                 pkgInstallRequest,
                 this.targetUserName,

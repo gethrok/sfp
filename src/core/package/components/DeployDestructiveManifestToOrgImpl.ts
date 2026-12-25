@@ -1,3 +1,4 @@
+import { retryRead } from '../../utils/NetworkRetry';
 import SFPLogger from '@flxbl-io/sfp-logger';
 import { Connection } from '@salesforce/core';
 import * as fs from 'fs-extra';
@@ -116,7 +117,7 @@ export default class DeployDestructiveManifestToOrgImpl {
     private async checkDeploymentStatus(conn: Connection, retrievedId: string) {
 
         while (true) {
-            let result = await conn.metadata.checkDeployStatus(retrievedId, true);
+            let result = await retryRead(() => conn.metadata.checkDeployStatus(retrievedId, true));
 
             if (!result.done) {
                 SFPLogger.log('Polling for Deployment Status', LoggerLevel.INFO);

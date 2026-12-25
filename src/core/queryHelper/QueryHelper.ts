@@ -1,18 +1,11 @@
 import { Connection } from '@salesforce/core';
-
-const retry = require('async-retry');
+import { retryRead } from '../utils/NetworkRetry';
 
 export default class QueryHelper {
     static async query<T>(query: string, conn: Connection, isTooling: boolean): Promise<T[]> {
-        return retry(
-            async (bail) => {
-                let records;
-                if (isTooling) records = (await conn.tooling.query(query)).records;
-                else records = (await conn.query(query)).records;
-
-                return records;
-            },
-            { retries: 3, minTimeout: 2000 }
-        );
+        return retryRead(async () => {
+            const result = isTooling ? await conn.tooling.query(query) : await conn.query(query);
+            return result.records as T[];
+        });
     }
 }

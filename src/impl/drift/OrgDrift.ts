@@ -1,3 +1,4 @@
+import { pollTransfer, retryRead } from '../../core/utils/NetworkRetry';
 import { Org } from '@salesforce/core';
 import { ComponentSet } from '@salesforce/source-deploy-retrieve';
 import { Duration } from '@salesforce/kit';
@@ -37,7 +38,7 @@ async function compareBatch(org: Org, batch: Expected[], output: string, options
     const retrieve = await request.retrieve({
         usernameOrConnection: org.getConnection(), output, merge: false, suppressEvents: true,
     });
-    const result = await retrieve.pollStatus({ timeout: Duration.minutes(options.waitMinutes) });
+    const result = await pollTransfer(retrieve, Duration.minutes(options.waitMinutes));
     if (!result.response.done || !result.response.success) {
         throw new Error(`Salesforce metadata retrieval ${result.response.id} did not succeed (${result.response.status}).`);
     }
@@ -98,7 +99,7 @@ async function comparePackages(org: Org, members: Expected[], temp: string, opti
 async function findUnexpected(org: Org, expected: Map<string, Expected>, report: DriftReport) {
     const seen = new Set(expected.keys());
     for (const type of report.types) {
-        const listed = await org.getConnection().metadata.list({ type });
+        const listed = await retryRead(() => org.getConnection().metadata.list({ type }));
         for (const item of listed) {
             if (item.namespacePrefix || (item.manageableState && item.manageableState !== 'unmanaged')) continue;
             const member = { type, fullName: item.fullName };
