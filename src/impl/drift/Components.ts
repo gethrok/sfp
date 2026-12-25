@@ -108,6 +108,18 @@ function normalizeScreenFields(fields: unknown) {
     }
 }
 
+// These top-level Flow definitions are referenced by name. Keep each complete node
+// together and preserve all nested ordering (especially rules and assignment items).
+function sortFlowDefinitions(flow: XmlNode) {
+    for (const key of ['variables', 'formulas', 'constants', 'actionCalls', 'assignments', 'recordLookups']) {
+        const entries = flow[key];
+        if (!Array.isArray(entries) || entries.length < 2) continue;
+        const names = entries.map(entry => entry?.name);
+        if (names.some(name => typeof name !== 'string' || !name.trim()) || new Set(names).size !== names.length) continue;
+        entries.sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
+    }
+}
+
 function normalizeMetadata(root: XmlNode, type: string, fullName: string) {
     if (!root || typeof root !== 'object') return;
     if (type === 'CustomField') {
@@ -118,6 +130,7 @@ function normalizeMetadata(root: XmlNode, type: string, fullName: string) {
     } else if (type === 'ApexClass') {
         if (root.status === 'Active') delete root.status;
     } else if (type === 'Flow') {
+        sortFlowDefinitions(root);
         for (const screen of elements(root.screens)) normalizeScreenFields(screen.fields);
         if (root.areMetricsLoggedToDataCloud === 'false') delete root.areMetricsLoggedToDataCloud;
     } else if (type === 'PermissionSet') {

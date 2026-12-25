@@ -81,11 +81,12 @@ sfp org drift -o production --scope mycompany -t CustomField --strict --show-dif
 ### Other drift comparison rules
 
 - An omitted Flow `areMetricsLoggedToDataCloud`, PermissionSet `hasActivationRequired` or PermissionSet `objectPermissions.viewAllFields` compares equal to `false`. Enabling these settings or changing other permissions remains visible.
+- Flow `variables`, `formulas`, `constants`, `actionCalls`, `assignments` and `recordLookups` are compared by name when every top-level entry in that collection has a unique name. Nested order, decision rules, screen fields and choices remain significant.
 - On Flow screen fields, including nested fields, SFP treats the exact layout with `verticalAlignment.stringValue=top` and `width.stringValue=12` as equivalent to omitted styling. Partial layouts, dynamic values and extra style settings remain visible.
 - For Apex class metadata, an omitted status compares equal to `Active`. Trigger status, class deletion and API version changes remain visible.
 - For LWC JavaScript, HTML and CSS, Aura text resources and Visualforce pages and components, SFP ignores terminal newline differences. Leading and internal blank lines, indentation and trailing spaces remain significant.
 
-`--strict` disables the default-value and terminal newline rules for both detection and displayed diffs. XML formatting and Apex whitespace normalization still apply.
+`--strict` disables the default-value, named Flow collection ordering and terminal newline rules for both detection and displayed diffs. XML formatting and Apex whitespace normalization still apply.
 
 ### Continue after a package error
 
@@ -202,7 +203,7 @@ jq -r '.findings[]? | select(.status == "modified") | [.package, .type, .fullNam
 
 - The command requires at least one full source or unlocked artifact. Data, diff and unknown package types are listed as skipped because they lack a complete metadata snapshot. SFP needs a matching archive to identify the package type. If no components match the selected types, the check fails unless you request an inventory with `--include-unexpected`.
 - Supported types are `ApexClass`, `ApexTrigger`, `ApexPage`, `ApexComponent`, `LightningComponentBundle`, `AuraDefinitionBundle`, `CustomField`, `ValidationRule`, `Flow`, `CustomMetadata` and `PermissionSet`. Other types and business data are outside this check.
-- SFP compares metadata by type and full name. It honors the artifact's source ignore rules, normalizes line endings and UTF-8 byte order marks, and ignores XML declarations, indentation and property order. It retains repeated element order for Flows and picklists. Reordered permission entries and custom metadata values are treated as equivalent.
+- SFP compares metadata by type and full name. It honors the artifact's source ignore rules, normalizes line endings and UTF-8 byte order marks, and ignores XML declarations, indentation and property order. It retains picklist order and order-sensitive Flow elements. Reordered permission entries and custom metadata values are treated as equivalent.
 - For Apex classes (`.cls`) and triggers (`.trigger`), `sfp org drift` ignores blank lines, indentation and trailing whitespace outside string literals. It preserves whitespace inside strings, including triple-quoted multiline strings, and detects edits to code and comment text. Diff line numbers refer to the normalized source. Companion metadata XML is compared separately.
 - Retrieval uses batches of up to 500 components. `--waittime 20` allows 20 minutes per batch instead of the default 10. Salesforce permissions and inventory limits determine what the user can see.
 - An absent or incomplete installation history, multiple archives for one version, or conflicting ownership of a component prevents a reliable baseline. Check the release records and narrow the artifact directory or package selection. Installation records can be stale if a deployment skipped artifact updates.

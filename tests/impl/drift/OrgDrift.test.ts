@@ -882,3 +882,52 @@ describe('Flow screen layout in drift reports', () => {
         expect((await detectDrift(org, options)).drift).toBe(true);
     });
 });
+
+describe('named Flow definitions', () => {
+    function setup(before: string, after: string) {
+        const flow = (body: string) => `<Flow ${namespace}><label>Demo</label>${body}</Flow>`;
+        baseline({ 'flows/Demo.flow-meta.xml': flow(before) });
+        live({ 'flows/Demo.flow': flow(after) });
+    }
+
+    it.each(['variables', 'formulas', 'constants', 'actionCalls', 'assignments', 'recordLookups'])(
+        'matches whole top-level %s entries by name', async tag => {
+            const node = (name: string, label: string) => `<${tag}><name>${name}</name><label>${label}</label></${tag}>`;
+            const a = node('A', 'First');
+            const b = node('B', 'Second');
+            setup(a + b, b + a);
+            expect((await detectDrift(org, options)).drift).toBe(false);
+            expect((await detectDrift(org, { ...options, strict: true })).drift).toBe(true);
+            // The same names and values associated with different definitions must still differ.
+            setup(a + b, node('B', 'First') + node('A', 'Second'));
+            expect((await detectDrift(org, options)).drift).toBe(true);
+        });
+
+    it('isolates a connector change when action calls also move', async () => {
+        const action = (name: string, next: string) => `<actionCalls><name>${name}</name>
+            <connector><targetReference>${next}</targetReference></connector></actionCalls>`;
+        setup(action('B', 'C') + action('A', 'B'), action('A', 'B') + action('B', 'D'));
+        const report = await detectDrift(org, { ...options, showDiff: true });
+        const diff = report.findings[0].diffs[0];
+        if (!('patch' in diff)) throw new Error(diff.omitted);
+        expect(diff.patch).toContain('<targetReference>D</targetReference>');
+        expect(diff.patch).not.toMatch(/^[+-]\s*<name>/m);
+    });
+
+    it.each([
+        ['screens', 'fields'], ['assignments', 'assignmentItems'], ['choices', 'choiceText'], ['other', 'variables'],
+    ])('preserves order in %s.%s', async (parent, child) => {
+        const node = (name: string) => `<${child}><name>${name}</name></${child}>`;
+        const group = (a: string, b: string) => `<${parent}><name>Group</name>${node(a)}${node(b)}</${parent}>`;
+        setup(group('B', 'A'), group('A', 'B'));
+        expect((await detectDrift(org, options)).drift).toBe(true);
+    });
+
+    it.each(['', '<name>A</name>'])('keeps unsortable collections in source order (%s)', async ambiguous => {
+        const a = '<variables><name>A</name></variables>';
+        const b = '<variables><name>B</name></variables>';
+        const other = `<variables>${ambiguous}<dataType>String</dataType></variables>`;
+        setup(b + a + other, a + b + other);
+        expect((await detectDrift(org, options)).drift).toBe(true);
+    });
+});
