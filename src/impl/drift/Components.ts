@@ -95,6 +95,8 @@ function normalizeMetadata(root: Record<string, unknown>, type: string, fullName
         for (const flag of flags) {
             if (root[flag] === 'false') delete root[flag];
         }
+    } else if (type === 'ApexClass') {
+        if (root.status === 'Active') delete root.status;
     } else if (type === 'Flow') {
         if (root.areMetricsLoggedToDataCloud === 'false') delete root.areMetricsLoggedToDataCloud;
     } else if (type === 'PermissionSet') {

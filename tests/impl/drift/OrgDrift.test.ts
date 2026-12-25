@@ -819,3 +819,25 @@ describe('metadata defaults in drift reports', () => {
             expect(JSON.stringify(changed.findings)).not.toContain('viewAllFields');
         });
 });
+
+it('normalizes only Active on ApexClass metadata and preserves API version patches', async () => {
+    const omitted = apex.replace('<status>Active</status>', '');
+    baseline({ ...classes, 'classes/Hello.cls-meta.xml': omitted });
+    live(classes);
+    expect((await detectDrift(org, options)).drift).toBe(false);
+    expect((await detectDrift(org, { ...options, strict: true })).drift).toBe(true);
+    live({ ...classes, 'classes/Hello.cls-meta.xml': apex.replace('Active', 'Deleted') });
+    expect((await detectDrift(org, options)).drift).toBe(true);
+    live({ ...classes, 'classes/Hello.cls-meta.xml': apex.replace('64.0', '63.0') });
+    const report = await detectDrift(org, { ...options, showDiff: true });
+    expect(report.findings[0].diffs[0]).toMatchObject({ patch: expect.stringContaining('+  <apiVersion>63.0') });
+    expect(JSON.stringify(report.findings)).not.toContain('<status>');
+});
+
+it('keeps ApexTrigger status changes visible', async () => {
+    const trigger = 'trigger Demo on Account (after insert) {}';
+    const meta = apex.replace(/ApexClass/g, 'ApexTrigger');
+    baseline({ 'triggers/Demo.trigger': trigger, 'triggers/Demo.trigger-meta.xml': meta.replace('<status>Active</status>', '') });
+    live({ 'triggers/Demo.trigger': trigger, 'triggers/Demo.trigger-meta.xml': meta });
+    expect((await detectDrift(org, options)).drift).toBe(true);
+});
