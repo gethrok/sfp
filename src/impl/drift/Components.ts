@@ -127,6 +127,14 @@ function normalizeMetadata(root: XmlNode, type: string, fullName: string) {
         for (const flag of flags) {
             if (root[flag] === 'false') delete root[flag];
         }
+        if (root.type === 'Lookup' && root.required !== 'true' && root.deleteConstraint === 'SetNull') {
+            delete root.deleteConstraint;
+        }
+        // A field alone cannot establish whether this is the primary side of a junction.
+        // Preserve relationshipOrder, including zero.
+        if (root.type === 'MasterDetail' && root.writeRequiresMasterRead === 'false') {
+            delete root.writeRequiresMasterRead;
+        }
     } else if (type === 'ApexClass') {
         if (root.status === 'Active') delete root.status;
     } else if (type === 'Flow') {

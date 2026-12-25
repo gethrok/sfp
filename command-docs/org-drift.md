@@ -72,6 +72,8 @@ Salesforce can omit field settings when retrieving metadata. By default, drift t
 | All fields | `deprecated`, `externalId`, `trackHistory`, `trackFeedHistory`, `trackTrending`, `required`, `unique`, `caseSensitive` |
 | Additional flags on external objects (`__x`) and platform events (`__e`) | `isFilteringDisabled`, `isNameField`, `isSortingDisabled` |
 
+For optional `Lookup` fields, SFP treats omitted `deleteConstraint` as `SetNull`. For `MasterDetail` fields, it treats omitted `writeRequiresMasterRead` as `false`. SFP preserves `relationshipOrder` because zero can identify the primary parent of a junction object. See the [Salesforce Metadata API guide, CustomField](https://resources.docs.salesforce.com/latest/latest/en-us/sfdc/pdf/api_meta.pdf).
+
 Changes to or from `true` remain visible. The rules leave nested settings and checkbox `defaultValue` untouched. To see which flags were explicitly set on each side, run
 
 ```sh

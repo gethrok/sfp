@@ -931,3 +931,44 @@ describe('named Flow definitions', () => {
         expect((await detectDrift(org, options)).drift).toBe(true);
     });
 });
+
+describe('relationship field defaults in drift reports', () => {
+    const setNull = '<deleteConstraint>SetNull</deleteConstraint>';
+    const requireWrite = '<writeRequiresMasterRead>false</writeRequiresMasterRead>';
+    function setup(type: string, before: string, after: string) {
+        const definition = `<fullName>Parent__c</fullName><type>${type}</type><referenceTo>Account</referenceTo>`;
+        baseline({
+            'objects/Child__c/Child__c.object-meta.xml': '<CustomObject><label>Child</label></CustomObject>',
+            'objects/Child__c/fields/Parent__c.field-meta.xml': `<CustomField>${definition}${before}</CustomField>`,
+        });
+        live({ 'objects/Child__c.object': `<CustomObject ${namespace}><fields>${definition}${after}</fields></CustomObject>` });
+    }
+
+    it.each([['Lookup', setNull], ['MasterDetail', requireWrite]])('ignores the documented %s default', async (type, xml) => {
+        for (const [before, after] of [['', xml], [xml, '']]) {
+            setup(type, before, after);
+            expect((await detectDrift(org, options)).drift).toBe(false);
+            expect((await detectDrift(org, { ...options, strict: true })).drift).toBe(true);
+        }
+    });
+
+    it.each([
+        ['Lookup', setNull, '<deleteConstraint>Restrict</deleteConstraint>'],
+        ['Lookup', '', '<deleteConstraint>Cascade</deleteConstraint>'],
+        ['Lookup', '<required>true</required>', '<required>true</required>' + setNull],
+        ['Lookup', '', requireWrite],
+        ['MasterDetail', '', setNull],
+        ['MasterDetail', requireWrite, '<writeRequiresMasterRead>true</writeRequiresMasterRead>'],
+        ['MasterDetail', '<relationshipOrder>0</relationshipOrder>', '<relationshipOrder>1</relationshipOrder>'],
+    ])('preserves relationship changes %#', async (type, before, after) => {
+        setup(type, before, after);
+        expect((await detectDrift(org, options)).drift).toBe(true);
+    });
+
+    it('does not infer primary parent order from a single field', async () => {
+        setup('MasterDetail', '', '<relationshipOrder>0</relationshipOrder>' + requireWrite);
+        const report = await detectDrift(org, { ...options, showDiff: true });
+        expect(report.findings[0].diffs[0]).toMatchObject({ patch: expect.stringContaining('+  <relationshipOrder>0') });
+        expect(JSON.stringify(report.findings)).not.toContain('writeRequiresMasterRead');
+    });
+});
