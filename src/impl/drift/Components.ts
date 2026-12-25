@@ -50,8 +50,12 @@ function normalizedSource(file: string, type: string, forDisplay = false): strin
     if (file.endsWith('-meta.xml')) {
         if (XMLValidator.validate(source) !== true) throw new Error(`Invalid metadata XML in ${path.basename(file)}`);
         const xml = parser.parse(source);
-        // A retrieve can add this flag to fields whose installed source omits it.
-        if (type === 'CustomField' && xml.CustomField?.deprecated === 'false') delete xml.CustomField.deprecated;
+        // Salesforce can add or omit these top-level field flags when they are false.
+        if (type === 'CustomField' && xml.CustomField) {
+            for (const flag of ['deprecated', 'externalId']) {
+                if (xml.CustomField[flag] === 'false') delete xml.CustomField[flag];
+            }
+        }
         const normalized = canonical(xml, type === 'PermissionSet' || type === 'CustomMetadata');
         return forDisplay ? builder.build(normalized) : JSON.stringify(normalized);
     }

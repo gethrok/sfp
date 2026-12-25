@@ -221,6 +221,49 @@ it('treats omitted CustomField.deprecated as false while retaining real field ch
     expect((await detectDrift(org, options)).summary.unchanged).toBe(1);
 });
 
+it('treats omitted CustomField.externalId as false in both comparisons and displayed diffs', async () => {
+    const message = '<fullName>Message__c</fullName><label>Message</label><length>32768</length>' +
+        '<type>LongTextArea</type><visibleLines>3</visibleLines>';
+    const explicit = '<externalId>false</externalId>' + message;
+    const compare = (packaged: string, retrieved: string) => {
+        baseline({
+            'objects/Debug__c/Debug__c.object-meta.xml': '<CustomObject><label>Debug</label></CustomObject>',
+            'objects/Debug__c/fields/Message__c.field-meta.xml': `<CustomField ${namespace}>${packaged}</CustomField>`,
+        });
+        live({ 'objects/Debug__c.object': `<CustomObject ${namespace}><fields>${retrieved}</fields></CustomObject>` });
+        return detectDrift(org, { ...options, showDiff: true });
+    };
+
+    for (const [packaged, retrieved] of [[explicit, message], [message, explicit]]) {
+        expect(await compare(packaged, retrieved)).toMatchObject({
+            complete: true, drift: false, summary: { unchanged: 1 }, findings: [],
+        });
+    }
+
+    const changed = await compare(explicit, message.replace('32768', '65536'));
+    expect(changed.findings[0]).toMatchObject({
+        status: 'modified', fullName: 'Debug__c.Message__c',
+        diffs: [{ patch: expect.stringContaining('+  <length>65536</length>') }],
+    });
+    expect(JSON.stringify(changed.findings)).not.toContain('externalId');
+});
+
+it.each([['true', ''], ['', 'true'], ['true', 'false'], ['false', 'true']])(
+    'reports a change in CustomField.externalId from "%s" to "%s"', async (before, after) => {
+        const definition = (value: string) => field + (value ? `<externalId>${value}</externalId>` : '');
+        baseline({
+            'objects/Account/Account.object-meta.xml': '<CustomObject><label>Account</label></CustomObject>',
+            'objects/Account/fields/Test__c.field-meta.xml': `<CustomField>${definition(before)}</CustomField>`,
+        });
+        live({ 'objects/Account.object': `<CustomObject ${namespace}><fields>${definition(after)}</fields></CustomObject>` });
+        const report = await detectDrift(org, { ...options, showDiff: true });
+        const sign = before === 'true' ? '-' : '+';
+        expect(report.findings[0]).toMatchObject({
+            status: 'modified', diffs: [{ patch: expect.stringContaining(`${sign}  <externalId>true</externalId>`) }],
+        });
+    }
+);
+
 it('detects changed and added files in a Lightning bundle', async () => {
     const bundle = {
         'lwc/example/example.js': 'export default class Example {}',
