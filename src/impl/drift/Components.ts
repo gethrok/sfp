@@ -84,7 +84,7 @@ const fieldFalseDefaults = [
     'deprecated', 'externalId', 'trackHistory', 'trackFeedHistory', 'trackTrending',
     'required', 'unique', 'caseSensitive',
 ];
-const externalFieldFalseDefaults = [
+const externalAndEventFalseDefaults = [
     ...fieldFalseDefaults, 'isFilteringDisabled', 'isNameField', 'isSortingDisabled',
 ];
 
@@ -95,7 +95,7 @@ function readSource(file: string, { type, fullName, strict }: Snapshot, forDispl
         const xml = parser.parse(source);
         // Salesforce can add or omit these top-level field flags when they are false.
         if (!strict && type === 'CustomField' && xml.CustomField) {
-            const flags = /^[^.]+__x\./i.test(fullName) ? externalFieldFalseDefaults : fieldFalseDefaults;
+            const flags = /^[^.]+__(?:x|e)\./i.test(fullName) ? externalAndEventFalseDefaults : fieldFalseDefaults;
             for (const flag of flags) {
                 if (xml.CustomField[flag] === 'false') delete xml.CustomField[flag];
             }

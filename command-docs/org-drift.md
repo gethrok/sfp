@@ -70,7 +70,7 @@ Salesforce can omit field settings when retrieving metadata. By default, drift t
 | Scope | Flags |
 | --- | --- |
 | All fields | `deprecated`, `externalId`, `trackHistory`, `trackFeedHistory`, `trackTrending`, `required`, `unique`, `caseSensitive` |
-| Additional flags on external objects (`__x`) | `isFilteringDisabled`, `isNameField`, `isSortingDisabled` |
+| Additional flags on external objects (`__x`) and platform events (`__e`) | `isFilteringDisabled`, `isNameField`, `isSortingDisabled` |
 
 Changes to or from `true` remain visible. The rules leave nested settings and checkbox `defaultValue` untouched. To see which flags were explicitly set on each side, run
 

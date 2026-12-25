@@ -360,6 +360,15 @@ describe('CustomField defaults in drift reports', () => {
         }
     });
 
+    it('limits platform event normalization to the three additional false flags', async () => {
+        setup('ns__Purchase__e', '', disabled(...external));
+        expect((await detectDrift(org, options)).drift).toBe(false);
+        expect((await detectDrift(org, { ...options, strict: true })).drift).toBe(true);
+        setup('Purchase__e', disabled(...external), '<isNameField>true</isNameField>');
+        const result = await detectDrift(org, { ...options, showDiff: true });
+        expect(result.findings[0].diffs[0]).toMatchObject({ patch: expect.stringContaining('+  <isNameField>true') });
+    });
+
     it('preserves external flags on ordinary objects and unrelated or nested false values', async () => {
         setup('Orders__c', disabled(...external, 'required', 'defaultValue') +
             '<valueSet><restricted>false</restricted></valueSet>', '');
